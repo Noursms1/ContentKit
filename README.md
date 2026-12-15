@@ -18,7 +18,7 @@
 ## أول فيديو
 
 ```bash
-git clone <رابط المستودع> && cd ContentKit
+git clone https://github.com/Noursms1/ContentKit.git && cd ContentKit
 bash tools/setup.sh
 cd templates/explainer_ar
 ./run.sh script.example.json out.mp4
