@@ -1,0 +1,91 @@
+{
+  "_note": "مثال سينمائي: نوع اللقطة + الشخصيات وأدوارها + وصف المشهد. الصور بتتولد من الوصف ده (شوف docs/توليد-الصور.md).",
+  "scenes": [
+    {
+      "text": "العمارة دي واقفة من زمان، والراجل اللي على بابها شاف اللي دخل واللي خرج.",
+      "shot": "wide",
+      "scene": "an old five-storey Cairo apartment building at dawn, crumbling stone facade, narrow street, one man standing at the entrance",
+      "characters": [
+        {
+          "role": "the doorman",
+          "look": "egyptian man in his seventies, thin, short grey stubble, worn navy galabeya, sandals"
+        }
+      ],
+      "lens": "24mm lens",
+      "light": "cold blue dawn light, one warm lamp over the doorway"
+    },
+    {
+      "text": "كان بيمسح الدرابزين كل صباح، كأنه بيمسح حاجة جواه هو.",
+      "shot": "medium",
+      "scene": "a dark stone staircase inside an old Cairo building, dust in the air, one old man alone wiping a wooden handrail with a cloth, no other people",
+      "characters": [
+        {
+          "role": "the doorman",
+          "look": "egyptian man in his seventies, thin, short grey stubble, worn navy galabeya"
+        }
+      ],
+      "lens": "35mm lens",
+      "light": "one shaft of warm morning light from a high window"
+    },
+    {
+      "text": "وفي عينيه حاجة قديمة، عمرها أكبر من العمارة نفسها.",
+      "shot": "close-up",
+      "scene": "single subject portrait, head and shoulders of one old egyptian man, plain dark wall behind him, centered, looking at camera",
+      "characters": [
+        {
+          "role": "",
+          "look": "egyptian man in his seventies, deep wrinkles, grey stubble, dark navy galabeya collar"
+        }
+      ],
+      "lens": "85mm portrait lens, shallow depth of field",
+      "light": "warm low side light, dark background"
+    },
+    {
+      "text": "وفي يوم، شاب وقف على أول السلم وبص لفوق. كان خايف يعرف إن البواب لسه فاكره.",
+      "shot": "low angle",
+      "scene": "a young man standing alone at the bottom of an old stone staircase, looking up, seen from below, no other people",
+      "characters": [
+        {
+          "role": "the young man",
+          "look": "egyptian man in his early thirties, clean shaven, dark short hair, grey suit jacket, no tie"
+        }
+      ],
+      "lens": "24mm lens",
+      "light": "dim interior, warm light falling from the top of the stairs"
+    },
+    {
+      "text": "البواب فتح الباب، وقال اسمه. والشاب سكت، ودخل.",
+      "shot": "over the shoulder",
+      "scene": "over-the-shoulder shot from behind the old doorman in the near foreground, a young man in a grey suit standing in the lit doorway facing him, two people in frame",
+      "characters": [
+        {
+          "role": "the doorman",
+          "look": "egyptian man in his seventies, thin, worn navy galabeya, seen from behind"
+        },
+        {
+          "role": "the young man",
+          "look": "egyptian man in his early thirties, grey suit jacket, holding a small bag"
+        }
+      ],
+      "lens": "50mm lens",
+      "light": "warm interior light against cold street daylight"
+    },
+    {
+      "text": "وقعد لوحده على السلم، زي كل يوم.",
+      "shot": "high angle",
+      "scene": "high angle shot looking down at two men sitting side by side on old stone steps, one old in a navy galabeya, one young in a grey suit, long shadows, two people",
+      "characters": [
+        {
+          "role": "the doorman",
+          "look": "egyptian man in his seventies, thin, worn navy galabeya"
+        },
+        {
+          "role": "the young man",
+          "look": "egyptian man in his early thirties, grey suit jacket"
+        }
+      ],
+      "lens": "35mm lens",
+      "light": "single warm window light, deep shadows"
+    }
+  ]
+}

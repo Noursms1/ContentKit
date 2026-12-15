@@ -121,6 +121,22 @@ bash templates/explainer_ar/samples/make_images.sh
 ولا فصل موسيقى، ولا قص سكتات، ولا أي أداة محتاجة حساب أو مفتاح أو تحميل موديلات.
 القالب بياخد كلام مكتوب وصوت جاهز، وبيطلع فيديو.
 
+## صور سينمائية بناس حقيقية (جديد)
+
+المشهد بقى بياخد وصف سينمائي: نوع اللقطة (`shot`)، الشخصيات وأدوارها (`characters`)،
+ووصف المشهد والعدسة والإضاءة. القالب بيجمّعهم في برومبت واحد وبيولّد صورة فوتوغرافية
+من خدمة مجانية بدون مفتاح (Pollinations)، ولو الخدمة وقعت أو مفيش إنترنت بيرجع
+للصور المرسومة. الوضع المرسوم و`--audio-dir` شغالين زي ما هم.
+
+```json
+{ "text": "...", "shot": "low angle",
+  "scene": "a young man at the bottom of an old stone staircase, looking up",
+  "characters": [{"role": "the young man", "look": "egyptian, early thirties, grey suit"}],
+  "lens": "24mm lens", "light": "warm light from the top of the stairs" }
+```
+
+كل التفاصيل والحدود: [docs/توليد-الصور.md](docs/توليد-الصور.md).
+
 ## الحقوق
 
 - كود المستودع ده تحت MIT (شوف [LICENSE](LICENSE)).

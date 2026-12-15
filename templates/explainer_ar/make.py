@@ -9,12 +9,16 @@
   ./run.sh script.json out.mp4 --tts --source film.mp4
 
 المشهد ممكن يكون نص بس، أو نص + صورة: الصورة بتتحرك (زوم وتحريك) مش ثابتة.
+الصور: لو المشهد فيه وصف سينمائي (shot/characters/scene) بنولّد صورة فوتوغرافية من
+خدمة مجانية بدون مفتاح (Pollinations)، ولو الخدمة وقعت أو مفيش إنترنت بنرجع للوضع
+المرسوم. --image-source drawn بيقفل الخدمة خالص. شوف docs/توليد-الصور.md.
 الصوت: --tts بيولّد التعليق من النص (edge-tts، شوف tools/tts_setup.sh)،
 و--audio-dir بياخد تسجيلك، ومن غيرهم بيطلع صمت بطول مقدّر.
 
 مدة الفيديو: بطول التعليق افتراضيًا، أو --total، أو --source. بنطوّل بس.
 """
-import argparse, json, shutil, subprocess, sys, tempfile, time
+import argparse, hashlib, json, shutil, subprocess, sys, tempfile, time
+import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -174,6 +178,131 @@ def scene_image(sc):
     return p
 
 
+# ===== صور من وصف سينمائي (خدمة مجانية بدون مفتاح) =====
+IMG_API = "https://image.pollinations.ai/prompt/"
+IMG_W, IMG_H = 576, 1024      # الحد المجاني 768×768 مساحة، والنسبة بتتحفظ
+IMG_STYLE = ("cinematic film still, photoreal, natural skin texture, realistic hands, "
+             "35mm film grain, shallow depth of field, natural light, "
+             "no text, no caption, no logo, no watermark")
+
+SHOT_MAP = {
+    "wide": "wide establishing shot",
+    "لقطة واسعة": "wide establishing shot",
+    "medium": "medium shot",
+    "متوسطة": "medium shot",
+    "close-up": "close-up",
+    "closeup": "close-up",
+    "قريبة": "close-up",
+    "low angle": "low angle shot looking up at the subject",
+    "من تحت": "low angle shot looking up at the subject",
+    "high angle": "high angle shot looking down at the subject",
+    "من فوق": "high angle shot looking down at the subject",
+    "over the shoulder": "over-the-shoulder shot",
+    "من فوق الكتف": "over-the-shoulder shot",
+}
+
+
+def has_cinematic(sc):
+    return any(sc.get(k) for k in ("shot", "scene", "characters", "image_prompt"))
+
+
+def build_image_prompt(sc):
+    """وصف سينمائي من حقول المشهد: نوع اللقطة + المشهد + الشخصيات + العدسة + الإضاءة."""
+    if sc.get("image_prompt"):
+        return sc["image_prompt"]
+    shot = str(sc.get("shot") or "").strip()
+    parts = [SHOT_MAP.get(shot.lower(), shot) or "medium shot"]
+    if sc.get("scene"):
+        parts.append(str(sc["scene"]))
+    chars = []
+    for c in sc.get("characters") or []:
+        if isinstance(c, str):
+            chars.append(c)
+            continue
+        role = str(c.get("role") or "").strip()
+        look = str(c.get("look") or "").strip()
+        chars.append(f"{role} ({look})" if role and look else (role or look))
+    if chars:
+        parts.append("characters: " + "; ".join(x for x in chars if x))
+    if sc.get("lens"):
+        parts.append(str(sc["lens"]))
+    if sc.get("light"):
+        parts.append("lighting: " + str(sc["light"]))
+    parts.append(IMG_STYLE)
+    return ", ".join(p for p in parts if p)
+
+
+def ai_fetch(prompt, seed, max_wait):
+    """صورة من الخدمة المجانية. بيرجع (bytes, url) أو (None, سبب الفشل)."""
+    q = urllib.parse.urlencode({"width": IMG_W, "height": IMG_H,
+                                "seed": seed, "nologo": "true"})
+    url = IMG_API + urllib.parse.quote(prompt, safe="") + "?" + q
+    deadline = time.time() + max_wait
+    why = "الوقت خلص من غير صورة"
+    while time.time() < deadline:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "ContentKit/1.0"})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                data = r.read()
+            if data[:3] == b"\xff\xd8\xff" and len(data) > 8000:
+                return data, url
+            why = f"رد مش صورة ({len(data)} بايت)"
+        except urllib.error.HTTPError as e:
+            if e.code == 402:
+                try:
+                    wait = float(e.headers.get("Retry-After") or 45)
+                except (TypeError, ValueError):
+                    wait = 45.0
+                left = deadline - time.time()
+                if left <= 2:
+                    why = "الحد المجاني: صورة كل ٤٥ ثانية"
+                    break
+                wait = max(5.0, wait) + 1
+                print(f"     الحد المجاني: استنى {min(wait, left):.0f}ث")
+                time.sleep(min(wait, left))
+                continue
+            why = f"HTTP {e.code}"
+            time.sleep(4)
+        except Exception as e:                      # شبكة/مهلة/رد غريب
+            why = type(e).__name__
+            time.sleep(4)
+    return None, why
+
+
+def _save_manifest(cache, manifest):
+    (cache / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def resolve_image(sc, idx, a, cache, manifest):
+    """صورة المشهد: من الخدمة (بالكاش) وإلا صورة المشهد وإلا الوضع المرسوم."""
+    prompt = build_image_prompt(sc) if has_cinematic(sc) else ""
+    if a.image_source == "drawn" or not prompt:
+        return scene_image(sc)
+    h = hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:10]
+    f = cache / f"s{idx:02d}_{h}.jpg"
+    if f.exists() and f.stat().st_size > 8000:
+        print(f"   مشهد {idx:02d}: صورة محفوظة {f.name}")
+        return f
+    seed = (a.image_seed or 1000) + idx
+    print(f"   مشهد {idx:02d}: بنولّد صورة… ({a.image_source})")
+    data, info = ai_fetch(prompt, seed, a.image_max_wait)
+    if data:
+        f.write_bytes(data)
+        manifest[str(idx)] = {"file": f.name, "prompt": prompt, "url": info,
+                              "seed": seed, "bytes": len(data),
+                              "sha256": hashlib.sha256(data).hexdigest(),
+                              "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        _save_manifest(cache, manifest)
+        print(f"   مشهد {idx:02d}: اتولدت ({len(data) // 1024} كيلو)")
+        return f
+    print(f"   مشهد {idx:02d}: الخدمة فشلت ({info}) — بنرجع للوضع المرسوم")
+    manifest[str(idx)] = {"file": None, "prompt": prompt, "error": info,
+                          "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    _save_manifest(cache, manifest)
+    return scene_image(sc)
+
+
 def ass_time(x):
     h = int(x // 3600); m = int(x % 3600 // 60); s = x % 60
     return f"{h}:{m:02d}:{s:05.2f}"
@@ -191,6 +320,17 @@ def main():
     ap.add_argument("--rate", default="+8%", help="سرعة التعليق")
     ap.add_argument("--silent", action="store_true", help="صمت بطول مقدّر (افتراضي)")
     ap.add_argument("--gap", type=float, default=0.35)
+    ap.add_argument("--image-source", choices=["auto", "ai", "drawn"], default="auto",
+                    help="صور المشاهد: ai من الخدمة المجانية، drawn الوضع المرسوم، "
+                         "auto بيجرب الخدمة وبيرجع لـdrawn لو فشلت")
+    ap.add_argument("--image-cache", default=None,
+                    help="مجلد كاش الصور (افتراضي assets/images جنب السكريبت)")
+    ap.add_argument("--image-max-wait", type=float, default=180,
+                    help="أقصى انتظار للصورة الواحدة بالثواني (افتراضي 180)")
+    ap.add_argument("--image-seed", type=int, default=None,
+                    help="بذرة الصور: نفس الوصف + نفس البذرة = نفس الصورة")
+    ap.add_argument("--images-only", action="store_true",
+                    help="ولّد الصور بس واطلع (مفيد مع حد الخدمة المجاني)")
     ap.add_argument("--total", type=float, default=None,
                     help="مدة الفيديو بالثواني. لو أطول من التعليق بنضيف وقفات، مفيش قص")
     ap.add_argument("--source", default=None,
@@ -207,6 +347,20 @@ def main():
 
     out = Path(a.output).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
+    cache = Path(a.image_cache) if a.image_cache else SCRIPT_DIR / "assets" / "images"
+    cache.mkdir(parents=True, exist_ok=True)
+    mpath = cache / "manifest.json"
+    manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {}
+
+    print(f"0/4 صور {len(scenes)} مشهد (المصدر: {a.image_source})")
+    images = [resolve_image(sc, i, a, cache, manifest)
+              for i, sc in enumerate(scenes, 1)]
+    made = sum(1 for k in manifest if manifest[k].get("file"))
+    print(f"   صور من الخدمة: {made}/{len(scenes)}  (الكاش: {cache})")
+    if a.images_only:
+        print("خلصت الصور بس (--images-only)")
+        return
+
     work = Path(tempfile.mkdtemp(prefix="explainer_"))
     try:
         print(f"1/4 صوت {len(scenes)} مشهد")
@@ -254,7 +408,7 @@ def main():
 
         print(f"2/4 مشاهد متحركة ({len(scenes)})")
         segs = [scene_video(work / f"seg{i:02d}.mp4", i, len(scenes), scene_dur[i - 1],
-                            image=scene_image(scenes[i - 1]), motion=i - 1)
+                            image=images[i - 1], motion=i - 1)
                 for i in range(1, len(scenes) + 1)]
         gap_seg = work / "gap.mp4"
         sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
