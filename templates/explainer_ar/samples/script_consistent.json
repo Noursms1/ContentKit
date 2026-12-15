@@ -2,17 +2,19 @@
   "_note": "ديمو: شخصية واحدة (البواب) بنفس الوصف ونفس البذرة في كل مشهد + حركة parallax + انتقالات ناعمة.",
   "characters": {
     "doorman": {
-      "look": "egyptian man in his seventies, thin, weathered face, short grey stubble, deep lines around the eyes, worn navy galabeya, sandals, a flat white cap",
+      "look": "egyptian man in his seventies, grey stubble beard, deep wrinkles, thin build, long navy blue galabeya with a round collar",
       "seed": 7311
     }
   },
   "scenes": [
     {
       "text": "الراجل ده واقف على باب العمارة من زمان، من قبل ما أنا أتولد.",
-      "shot": "wide",
-      "scene": "an old Cairo apartment building entrance at dawn, narrow street, one old man standing at the door",
-      "cast": ["doorman"],
-      "lens": "24mm lens",
+      "shot": "medium",
+      "scene": "standing in the doorway of an old cairo building at dawn, medium shot, whole upper body in frame",
+      "cast": [
+        "doorman"
+      ],
+      "lens": "35mm lens",
       "light": "cold dawn light with one warm lamp over the door",
       "number_style": "corner",
       "motion": "parallax"
@@ -20,8 +22,10 @@
     {
       "text": "بيمسح الدرابزين كل يوم الصبح، كإنه بيمسح حاجة جواه هو.",
       "shot": "medium",
-      "scene": "inside an old stone staircase, the same old man wiping a wooden handrail with a cloth",
-      "cast": ["doorman"],
+      "scene": "wiping a wooden handrail on an old stone staircase, medium shot, whole upper body in frame",
+      "cast": [
+        "doorman"
+      ],
       "lens": "35mm lens",
       "light": "one shaft of warm morning light from a high window",
       "number_style": "corner",
@@ -29,19 +33,23 @@
     },
     {
       "text": "شُفته بيبص للسلم كأنه مستني حد، وبيتنهد ويقول: لسه فاكره.",
-      "shot": "close-up",
-      "scene": "close portrait of the same old man looking up towards a staircase, tired warm eyes",
-      "cast": ["doorman"],
-      "lens": "85mm portrait lens",
+      "shot": "medium",
+      "scene": "standing on a stone staircase looking up, medium shot, whole upper body in frame",
+      "cast": [
+        "doorman"
+      ],
+      "lens": "35mm lens",
       "light": "warm side light, dark background",
       "number_style": "corner",
       "motion": "bob"
     },
     {
       "text": "قعد على السلم لوحده، حط إيده على ركبته، وسكت.",
-      "shot": "high angle",
-      "scene": "the same old man sitting alone on old stone steps, seen from above, long shadows",
-      "cast": ["doorman"],
+      "shot": "medium",
+      "scene": "sitting on old stone steps, medium shot, whole upper body in frame",
+      "cast": [
+        "doorman"
+      ],
       "lens": "35mm lens",
       "light": "single warm window light, deep shadows",
       "number_style": "corner",

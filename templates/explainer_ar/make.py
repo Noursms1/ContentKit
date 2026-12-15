@@ -273,7 +273,8 @@ def build_image_prompt(sc, number_style="center", registry=None):
     for name in sc.get("cast") or []:
         c = registry.get(name)
         if isinstance(c, dict) and c.get("look"):
-            chars.append(f"{name} ({c['look']})")
+            # قفل الشخصية: نفس الكلام بالحرف في كل مشهد، ومفيش حاجة سايبها للموديل
+            chars.append(f"the same man in every shot, same face and same clothes: {c['look']}")
         else:
             chars.append(str(name))
     for c in sc.get("characters") or []:
@@ -291,6 +292,7 @@ def build_image_prompt(sc, number_style="center", registry=None):
         parts.append("lighting: " + str(sc["light"]))
     if number_style != "corner":
         parts.append(IMG_COMPOSE)
+    parts.append("consistent character appearance across shots, same wardrobe")
     parts.append(IMG_STYLE)
     return ", ".join(p for p in parts if p)
 
