@@ -12,7 +12,8 @@
         }
       ],
       "lens": "24mm lens",
-      "light": "cold blue dawn light, one warm lamp over the doorway"
+      "light": "cold blue dawn light, one warm lamp over the doorway",
+      "number_style": "corner"
     },
     {
       "text": "كان بيمسح الدرابزين كل صباح، كأنه بيمسح حاجة جواه هو.",
@@ -26,7 +27,21 @@
       ],
       "lens": "35mm lens",
       "light": "one shaft of warm morning light from a high window",
-      "crop_top": 0.26
+      "number_style": "corner"
+    },
+    {
+      "text": "وفي عينيه حاجة قديمة، عمرها أكبر من العمارة نفسها.",
+      "shot": "close-up",
+      "scene": "single subject portrait, head and shoulders of one old egyptian man, plain dark wall behind him, centered, looking at camera",
+      "characters": [
+        {
+          "role": "",
+          "look": "egyptian man in his seventies, deep wrinkles, grey stubble, dark navy galabeya collar"
+        }
+      ],
+      "lens": "85mm portrait lens, shallow depth of field",
+      "light": "warm low side light, dark background",
+      "number_style": "corner"
     },
     {
       "text": "وفي جيبه مفتاح قديم، مش بيفتح باب، بيفتح ذكرى.",
@@ -35,7 +50,7 @@
       "characters": [],
       "lens": "85mm macro lens",
       "light": "one narrow shaft of warm light on the key",
-      "crop_top": 0.0
+      "number_style": "corner"
     },
     {
       "text": "وفي يوم، شاب وقف على أول السلم وبص لفوق. كان خايف يعرف إن البواب لسه فاكره.",
@@ -49,7 +64,7 @@
       ],
       "lens": "24mm lens",
       "light": "dim interior, warm light falling from the top of the stairs",
-      "crop_top": 0.3
+      "number_style": "corner"
     },
     {
       "text": "البواب فتح الباب، وقال اسمه. والشاب سكت، ودخل.",
@@ -67,7 +82,7 @@
       ],
       "lens": "50mm lens",
       "light": "warm interior light against cold street daylight",
-      "crop_top": 0.3
+      "number_style": "corner"
     },
     {
       "text": "وقعد لوحده على السلم، زي كل يوم.",
@@ -85,7 +100,7 @@
       ],
       "lens": "35mm lens",
       "light": "single warm window light, deep shadows",
-      "crop_top": 0.3
+      "number_style": "corner"
     }
   ]
 }

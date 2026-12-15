@@ -26,6 +26,7 @@ W, H = 1080, 1920
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 DEFAULT_VOICE = "ar-EG-ShakirNeural"
+CORNER_Y = 1230        # مكان الرقم الصغير: فوق شريط الترجمة (الترجمة بتبدأ ~1440)
 
 
 def sh(cmd, **kw):
@@ -106,13 +107,23 @@ def synth(text, out_wav, voice, rate):
     mp3.unlink(missing_ok=True)
 
 
-def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0):
+def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
+                number_style="center"):
     """مشهد متحرك: خلفية متدرجة، شريط بيكبر، رقم المشهد بيدخل من الشمال،
     عدّاد بيظهر، سهم بيتحرك يمين->شمال، وشريط تقدم بيتملي."""
     font = FONT if Path(FONT).exists() else ""
     ax0, ax1 = W - 140, 140          # السهم: من 940 لـ140
     f = _grow(0, 16, "0xF0B43C", min(0.8, secs), hold=True)
-    if font:
+    if font and number_style == "corner":
+        # رقم صغير في الركن، فوق شريط الترجمة، والعدّاد جنبه:
+        # الكادر كله فاضي للصورة، ومفيش رقم على وش حد.
+        f.append(f"drawtext=fontfile={font}:text='{idx:02d}':fontsize=104:"
+                 f"fontcolor=0xF0B43C:box=1:boxcolor=black@0.35:boxborderw=16:"
+                 f"x=56:y={CORNER_Y}:alpha='min(1,t/0.35)'")
+        f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':fontsize=44:"
+                 f"fontcolor=white@0.9:box=1:boxcolor=black@0.35:boxborderw=10:"
+                 f"x=214:y={CORNER_Y + 44}:alpha='min(1,t/0.5)'")
+    elif font:
         # رقم المشهد: بيزحف من بره الشمال لحد النص
         f.append(f"drawtext=fontfile={font}:text='{idx:02d}':fontsize=260:fontcolor=white:"
                  f"x='if(lt(t,0.7),-tw+(w/2+tw)*t/0.7,(w-tw)/2)':y=(h-text_h)/2-120:"
@@ -126,14 +137,15 @@ def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0):
                  f"x='{ax0}-({ax0 - ax1})*min(1,t/1.4)':y=h*0.66:alpha='min(1,t/0.4)'")
     # خط تحت السهم بيتحرك معاه (نفس المعادلة، خطوة خطوة)
     anim = min(1.4, secs)
-    steps = 16
+    steps = 16 if number_style != "corner" else 0
     for k in range(steps):
         x = int(ax0 - (ax0 - ax1) * (k + 1) / steps)
         t0, t1 = anim * k / steps, anim * (k + 1) / steps
         f.append(f"drawbox=x={x}:y={int(H * 0.66) + 170}:w=200:h=8:"
                  f"color=0xFFFFFF@0.8:t=fill:enable='between(t,{t0:.3f},{t1:.3f})'")
-    f.append(f"drawbox=x={ax1}:y={int(H * 0.66) + 170}:w=200:h=8:"
-             f"color=0xFFFFFF@0.8:t=fill:enable='gte(t,{anim:.3f})'")
+    if number_style != "corner":
+        f.append(f"drawbox=x={ax1}:y={int(H * 0.66) + 170}:w=200:h=8:"
+                 f"color=0xFFFFFF@0.8:t=fill:enable='gte(t,{anim:.3f})'")
     # شريط التقدم: بيتملي على طول المشهد
     f += _grow(H - 10, 10, "0x4ECDC4", max(secs, 0.1), steps=40)
     if image:
@@ -218,8 +230,12 @@ def has_cinematic(sc):
     return any(sc.get(k) for k in ("shot", "scene", "characters", "image_prompt"))
 
 
-def build_image_prompt(sc):
-    """وصف سينمائي من حقول المشهد: نوع اللقطة + المشهد + الشخصيات + العدسة + الإضاءة."""
+def build_image_prompt(sc, number_style="center"):
+    """وصف سينمائي من حقول المشهد: نوع اللقطة + المشهد + الشخصيات + العدسة + الإضاءة.
+
+    شرط التركيب (الموضوع في التلت العلوي) بيتحط بس مع الرقم الكبير في النص،
+    لأنه هو اللي بياكل نص الكادر. مع الرقم الصغير في الركن الكادر كله حر.
+    """
     if sc.get("image_prompt"):
         return sc["image_prompt"]
     shot = str(sc.get("shot") or "").strip()
@@ -240,7 +256,8 @@ def build_image_prompt(sc):
         parts.append(str(sc["lens"]))
     if sc.get("light"):
         parts.append("lighting: " + str(sc["light"]))
-    parts.append(IMG_COMPOSE)
+    if number_style != "corner":
+        parts.append(IMG_COMPOSE)
     parts.append(IMG_STYLE)
     return ", ".join(p for p in parts if p)
 
@@ -289,11 +306,12 @@ def _save_manifest(cache, manifest):
 
 def resolve_image(sc, idx, a, cache, manifest):
     """صورة المشهد: من الخدمة (بالكاش) وإلا صورة المشهد وإلا الوضع المرسوم."""
-    prompt = build_image_prompt(sc) if has_cinematic(sc) else ""
+    style = sc.get("number_style", a.number_style)
+    prompt = build_image_prompt(sc, style) if has_cinematic(sc) else ""
     if a.image_source == "drawn" or not prompt:
         return scene_image(sc)
     h = hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:10]
-    f = cache / f"s{idx:02d}_{h}.jpg"
+    f = cache / f"{h}.jpg"      # الاسم بالبصمة بس: ترتيب المشاهد مابيبوّظش الكاش
     if f.exists() and f.stat().st_size > 8000:
         print(f"   مشهد {idx:02d}: صورة محفوظة {f.name}")
         return f
@@ -342,6 +360,9 @@ def main():
                     help="أقصى انتظار للصورة الواحدة بالثواني (افتراضي 180)")
     ap.add_argument("--image-seed", type=int, default=None,
                     help="بذرة الصور: نفس الوصف + نفس البذرة = نفس الصورة")
+    ap.add_argument("--number-style", choices=["center", "corner"], default="center",
+                    help="شكل رقم المشهد: center الرقم الكبير في النص (الافتراضي)، "
+                         "corner رقم صغير في الركن فوق الترجمة والكادر كله للصورة")
     ap.add_argument("--crop-top", type=float, default=0.0,
                     help="اقصص نسبة من فوق كل صورة قبل الرندر (0.3 = ٣٠ بالمئة) عشان "
                          "وش الممثل يطلع فوق شريط رقم المشهد")
@@ -425,7 +446,8 @@ def main():
         print(f"2/4 مشاهد متحركة ({len(scenes)})")
         segs = [scene_video(work / f"seg{i:02d}.mp4", i, len(scenes), scene_dur[i - 1],
                             image=images[i - 1], motion=i - 1,
-                            crop_top=float(scenes[i - 1].get("crop_top", a.crop_top) or 0))
+                            crop_top=float(scenes[i - 1].get("crop_top", a.crop_top) or 0),
+                            number_style=scenes[i - 1].get("number_style", a.number_style))
                 for i in range(1, len(scenes) + 1)]
         gap_seg = work / "gap.mp4"
         sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
