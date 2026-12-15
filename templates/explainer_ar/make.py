@@ -106,7 +106,7 @@ def synth(text, out_wav, voice, rate):
     mp3.unlink(missing_ok=True)
 
 
-def scene_video(path, idx, total, secs, image=None, motion=0):
+def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0):
     """مشهد متحرك: خلفية متدرجة، شريط بيكبر، رقم المشهد بيدخل من الشمال،
     عدّاد بيظهر، سهم بيتحرك يمين->شمال، وشريط تقدم بيتملي."""
     font = FONT if Path(FONT).exists() else ""
@@ -149,7 +149,12 @@ def scene_video(path, idx, total, secs, image=None, motion=0):
             z, x, y = "1.16", f"(iw-iw/zoom)*on/{frames}", cy
         else:
             z, x, y = "1.16", f"(iw-iw/zoom)*(1-on/{frames})", cy
-        pre = (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,"
+        pre = ""
+        if crop_top and 0 < crop_top < 0.6:
+            # قص شريط من فوق الصورة: المحتوى بيطلع لفوق في الكادر، فوش الممثل
+            # يبعد عن شريط رقم المشهد والعدّاد اللي في نص الكادر.
+            pre = f"crop=iw:ih*{1 - crop_top:.4f}:0:ih*{crop_top:.4f},"
+        pre += (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,"
                f"crop={W * 2}:{H * 2},"
                f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps=25")
         sh(["ffmpeg", "-y", "-v", "error", "-i", str(image),
@@ -184,6 +189,13 @@ IMG_W, IMG_H = 576, 1024      # الحد المجاني 768×768 مساحة، و
 IMG_STYLE = ("cinematic film still, photoreal, natural skin texture, realistic hands, "
              "35mm film grain, shallow depth of field, natural light, "
              "no text, no caption, no logo, no watermark")
+
+# القالب بيرسم رقم المشهد في النص (y 710-970) والعدّاد تحته (1080-1134)،
+# فالموضوع لازم يقعد في التلت العلوي وسيب الباقي فاضي.
+IMG_COMPOSE = ("vertical 9:16 framing, top-heavy composition: the people are placed in the "
+               "upper third of the frame with their heads near the top edge, their faces "
+               "entirely above the middle line, and the whole lower half of the frame is "
+               "empty floor, empty steps or dark empty background with nobody in it")
 
 SHOT_MAP = {
     "wide": "wide establishing shot",
@@ -228,6 +240,7 @@ def build_image_prompt(sc):
         parts.append(str(sc["lens"]))
     if sc.get("light"):
         parts.append("lighting: " + str(sc["light"]))
+    parts.append(IMG_COMPOSE)
     parts.append(IMG_STYLE)
     return ", ".join(p for p in parts if p)
 
@@ -329,6 +342,9 @@ def main():
                     help="أقصى انتظار للصورة الواحدة بالثواني (افتراضي 180)")
     ap.add_argument("--image-seed", type=int, default=None,
                     help="بذرة الصور: نفس الوصف + نفس البذرة = نفس الصورة")
+    ap.add_argument("--crop-top", type=float, default=0.0,
+                    help="اقصص نسبة من فوق كل صورة قبل الرندر (0.3 = ٣٠ بالمئة) عشان "
+                         "وش الممثل يطلع فوق شريط رقم المشهد")
     ap.add_argument("--images-only", action="store_true",
                     help="ولّد الصور بس واطلع (مفيد مع حد الخدمة المجاني)")
     ap.add_argument("--total", type=float, default=None,
@@ -408,7 +424,8 @@ def main():
 
         print(f"2/4 مشاهد متحركة ({len(scenes)})")
         segs = [scene_video(work / f"seg{i:02d}.mp4", i, len(scenes), scene_dur[i - 1],
-                            image=images[i - 1], motion=i - 1)
+                            image=images[i - 1], motion=i - 1,
+                            crop_top=float(scenes[i - 1].get("crop_top", a.crop_top) or 0))
                 for i in range(1, len(scenes) + 1)]
         gap_seg = work / "gap.mp4"
         sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",

@@ -25,20 +25,17 @@
         }
       ],
       "lens": "35mm lens",
-      "light": "one shaft of warm morning light from a high window"
+      "light": "one shaft of warm morning light from a high window",
+      "crop_top": 0.26
     },
     {
-      "text": "وفي عينيه حاجة قديمة، عمرها أكبر من العمارة نفسها.",
+      "text": "وفي جيبه مفتاح قديم، مش بيفتح باب، بيفتح ذكرى.",
       "shot": "close-up",
-      "scene": "single subject portrait, head and shoulders of one old egyptian man, plain dark wall behind him, centered, looking at camera",
-      "characters": [
-        {
-          "role": "",
-          "look": "egyptian man in his seventies, deep wrinkles, grey stubble, dark navy galabeya collar"
-        }
-      ],
-      "lens": "85mm portrait lens, shallow depth of field",
-      "light": "warm low side light, dark background"
+      "scene": "extreme close-up of an old brass key hanging from a nail on a dark stone wall, worn metal, dust in the air, no people, no hands",
+      "characters": [],
+      "lens": "85mm macro lens",
+      "light": "one narrow shaft of warm light on the key",
+      "crop_top": 0.0
     },
     {
       "text": "وفي يوم، شاب وقف على أول السلم وبص لفوق. كان خايف يعرف إن البواب لسه فاكره.",
@@ -51,7 +48,8 @@
         }
       ],
       "lens": "24mm lens",
-      "light": "dim interior, warm light falling from the top of the stairs"
+      "light": "dim interior, warm light falling from the top of the stairs",
+      "crop_top": 0.3
     },
     {
       "text": "البواب فتح الباب، وقال اسمه. والشاب سكت، ودخل.",
@@ -68,7 +66,8 @@
         }
       ],
       "lens": "50mm lens",
-      "light": "warm interior light against cold street daylight"
+      "light": "warm interior light against cold street daylight",
+      "crop_top": 0.3
     },
     {
       "text": "وقعد لوحده على السلم، زي كل يوم.",
@@ -85,7 +84,8 @@
         }
       ],
       "lens": "35mm lens",
-      "light": "single warm window light, deep shadows"
+      "light": "single warm window light, deep shadows",
+      "crop_top": 0.3
     }
   ]
 }
