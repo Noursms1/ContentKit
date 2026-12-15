@@ -108,7 +108,7 @@ def synth(text, out_wav, voice, rate):
 
 
 def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
-                number_style="center"):
+                number_style="center", mask=None):
     """مشهد متحرك: خلفية متدرجة، شريط بيكبر، رقم المشهد بيدخل من الشمال،
     عدّاد بيظهر، سهم بيتحرك يمين->شمال، وشريط تقدم بيتملي."""
     font = FONT if Path(FONT).exists() else ""
@@ -149,30 +149,56 @@ def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
     # شريط التقدم: بيتملي على طول المشهد
     f += _grow(H - 10, 10, "0x4ECDC4", max(secs, 0.1), steps=40)
     if image:
-        # صورة متحركة: زوم داخل/خارج أو تحريك يمين/شمال (مش صورة ثابتة)
         frames = max(2, int(round(secs * 25)))
-        m = motion % 4
+        NF = frames
+        E = f"(0.5-0.5*cos(PI*on/{NF}))"        # حركة متسارعة في الأول ومتباطئة في الآخر
+        preset = motion if isinstance(motion, str) and motion else \
+            ["push_in", "push_out", "drift_right", "drift_left"][motion % 4]
         cx, cy = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
-        if m == 0:
-            z, x, y = "min(zoom+0.0010,1.20)", cx, cy
-        elif m == 1:
-            z, x, y = "if(eq(on,1),1.20,max(zoom-0.0010,1.0))", cx, cy
-        elif m == 2:
-            z, x, y = "1.16", f"(iw-iw/zoom)*on/{frames}", cy
+        bob = f"18*sin(2*PI*on/{NF})"
+        if preset == "push_in":
+            z, x, y = f"1+0.22*{E}", cx, cy
+        elif preset == "push_out":
+            z, x, y = f"1.22-0.22*{E}", cx, cy
+        elif preset == "drift_right":
+            z, x, y = "1.12", f"(iw-iw/zoom)*{E}", cy
+        elif preset == "drift_left":
+            z, x, y = "1.12", f"(iw-iw/zoom)*(1-{E})", cy
+        elif preset == "bob":
+            z, x, y = f"1+0.10*{E}", cx, f"ih/2-(ih/zoom/2)+{bob}"
+        elif preset == "parallax":
+            z, x, y = None, None, None
         else:
-            z, x, y = "1.16", f"(iw-iw/zoom)*(1-on/{frames})", cy
+            z, x, y = f"1+0.22*{E}", cx, cy
         pre = ""
         if crop_top and 0 < crop_top < 0.6:
-            # قص شريط من فوق الصورة: المحتوى بيطلع لفوق في الكادر، فوش الممثل
-            # يبعد عن شريط رقم المشهد والعدّاد اللي في نص الكادر.
             pre = f"crop=iw:ih*{1 - crop_top:.4f}:0:ih*{crop_top:.4f},"
         pre += (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,"
-               f"crop={W * 2}:{H * 2},"
-               f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps=25")
-        sh(["ffmpeg", "-y", "-v", "error", "-i", str(image),
-            "-vf", pre + "," + ",".join(f), "-t", f"{secs:.3f}", "-r", "25",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-            "-pix_fmt", "yuv420p", path])
+                f"crop={W * 2}:{H * 2}")
+        # انتقال ناعم بين المشاهد
+        f = list(f) + [f"fade=t=in:st=0:d=0.35",
+                       f"fade=t=out:st={max(secs - 0.35, 0.1):.2f}:d=0.35"]
+        if preset == "parallax":
+            # طبقتين: الخلفية بتتحرك ببطء، والموضوع (مقنّع بقناع دائري ناعم)
+            # بيتحرك أسرع منه + تنفّس خفيف، فالحركة تبان حركة الشخص مش زوم صورة.
+            zb, zf = f"1+0.10*{E}", f"1.06+0.30*{E}"
+            yf = f"ih/2-(ih/zoom/2)+12*sin(2*PI*on/{NF})"
+            fc = (f"[0:v]{pre},split=2[bgs][fgs];"
+                  f"[bgs]zoompan=z='{zb}':x='{cx}':y='{cy}':d={NF}:s={W}x{H}:fps=25[bz];"
+                  f"[fgs]zoompan=z='{zf}':x='{cx}':y='{yf}':d={NF}:s={W}x{H}:fps=25[fz];"
+                  f"[fz][1:v]alphamerge[fm];"
+                  f"[bz][fm]overlay=0:0:format=auto[v0];"
+                  f"[v0]{','.join(f)}[vout]")
+            sh(["ffmpeg", "-y", "-v", "error", "-i", str(image),
+                "-loop", "1", "-i", str(mask), "-filter_complex", fc, "-map", "[vout]",
+                "-t", f"{secs:.3f}", "-r", "25", "-c:v", "libx264",
+                "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", path])
+        else:
+            vf = (pre + f",zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps=25,"
+                  + ",".join(f))
+            sh(["ffmpeg", "-y", "-v", "error", "-i", str(image),
+                "-vf", vf, "-t", f"{secs:.3f}", "-r", "25", "-c:v", "libx264",
+                "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", path])
         return path
     sh(["ffmpeg", "-y", "-v", "error",
         "-f", "lavfi", "-i",
@@ -230,7 +256,7 @@ def has_cinematic(sc):
     return any(sc.get(k) for k in ("shot", "scene", "characters", "image_prompt"))
 
 
-def build_image_prompt(sc, number_style="center"):
+def build_image_prompt(sc, number_style="center", registry=None):
     """وصف سينمائي من حقول المشهد: نوع اللقطة + المشهد + الشخصيات + العدسة + الإضاءة.
 
     شرط التركيب (الموضوع في التلت العلوي) بيتحط بس مع الرقم الكبير في النص،
@@ -243,6 +269,13 @@ def build_image_prompt(sc, number_style="center"):
     if sc.get("scene"):
         parts.append(str(sc["scene"]))
     chars = []
+    registry = registry or {}
+    for name in sc.get("cast") or []:
+        c = registry.get(name)
+        if isinstance(c, dict) and c.get("look"):
+            chars.append(f"{name} ({c['look']})")
+        else:
+            chars.append(str(name))
     for c in sc.get("characters") or []:
         if isinstance(c, str):
             chars.append(c)
@@ -304,10 +337,11 @@ def _save_manifest(cache, manifest):
         json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def resolve_image(sc, idx, a, cache, manifest):
+def resolve_image(sc, idx, a, cache, manifest, registry=None):
     """صورة المشهد: من الخدمة (بالكاش) وإلا صورة المشهد وإلا الوضع المرسوم."""
     style = sc.get("number_style", a.number_style)
-    prompt = build_image_prompt(sc, style) if has_cinematic(sc) else ""
+    registry = registry or {}
+    prompt = build_image_prompt(sc, style, registry) if has_cinematic(sc) else ""
     if a.image_source == "drawn" or not prompt:
         return scene_image(sc)
     h = hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:10]
@@ -316,6 +350,12 @@ def resolve_image(sc, idx, a, cache, manifest):
         print(f"   مشهد {idx:02d}: صورة محفوظة {f.name}")
         return f
     seed = (a.image_seed or 1000) + idx
+    # شخصية مسجّلة: نفس البذرة في كل مشهد بتستخدمها، عشان الوش يفضل قريب
+    for name in sc.get("cast") or []:
+        c = registry.get(name)
+        if isinstance(c, dict) and c.get("seed"):
+            seed = int(c["seed"])
+            break
     print(f"   مشهد {idx:02d}: بنولّد صورة… ({a.image_source})")
     data, info = ai_fetch(prompt, seed, a.image_max_wait)
     if data:
@@ -360,6 +400,8 @@ def main():
                     help="أقصى انتظار للصورة الواحدة بالثواني (افتراضي 180)")
     ap.add_argument("--image-seed", type=int, default=None,
                     help="بذرة الصور: نفس الوصف + نفس البذرة = نفس الصورة")
+    ap.add_argument("--encode-preset", default="medium",
+                    help="preset ترميز x264 للتصدير النهائي (medium افتراضي، veryfast أسرع)")
     ap.add_argument("--number-style", choices=["center", "corner"], default="center",
                     help="شكل رقم المشهد: center الرقم الكبير في النص (الافتراضي)، "
                          "corner رقم صغير في الركن فوق الترجمة والكادر كله للصورة")
@@ -390,7 +432,8 @@ def main():
     manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {}
 
     print(f"0/4 صور {len(scenes)} مشهد (المصدر: {a.image_source})")
-    images = [resolve_image(sc, i, a, cache, manifest)
+    registry = data.get("characters") or {}
+    images = [resolve_image(sc, i, a, cache, manifest, registry)
               for i, sc in enumerate(scenes, 1)]
     made = sum(1 for k in manifest if manifest[k].get("file"))
     print(f"   صور من الخدمة: {made}/{len(scenes)}  (الكاش: {cache})")
@@ -444,10 +487,18 @@ def main():
         total_len = t
 
         print(f"2/4 مشاهد متحركة ({len(scenes)})")
+        mask_png = work / "mask.png"
+        if any(sc.get("motion") == "parallax" for sc in scenes):
+            sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"nullsrc=s={W}x{H}",
+                "-vf", ("format=gray,geq=lum='255*exp(-((X-%d)*(X-%d)+(Y-%d)*(Y-%d))"
+                        "/(2*%d*%d))'" % (W // 2, W // 2, int(H * 0.46), int(H * 0.46),
+                                          int(W * 0.36), int(W * 0.36))),
+                "-frames:v", "1", str(mask_png)])
         segs = [scene_video(work / f"seg{i:02d}.mp4", i, len(scenes), scene_dur[i - 1],
-                            image=images[i - 1], motion=i - 1,
+                            image=images[i - 1], motion=scenes[i - 1].get("motion", i - 1),
                             crop_top=float(scenes[i - 1].get("crop_top", a.crop_top) or 0),
-                            number_style=scenes[i - 1].get("number_style", a.number_style))
+                            number_style=scenes[i - 1].get("number_style", a.number_style),
+                            mask=mask_png)
                 for i in range(1, len(scenes) + 1)]
         gap_seg = work / "gap.mp4"
         sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
@@ -503,7 +554,7 @@ def main():
         sh(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", voice,
             "-vf", "subtitles=subs.ass",
             "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", a.encode_preset, "-crf", "20", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-shortest",
             "-movflags", "+faststart", out], cwd=work)
         print(f"خلص: {out}  ({out.stat().st_size/1e6:.2f} MB, {dur(out):.1f}s)")
