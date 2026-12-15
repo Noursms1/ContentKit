@@ -1,24 +1,27 @@
 #!/usr/bin/env python3
-"""قالب فيديو شرح متحرك: سكريبت JSON -> فيديو 1080x1920 بترجمة محروقة وحركة.
+"""قالب فيديو شرح عربي متحرك: سكريبت JSON (+ صور اختيارية) -> فيديو 1080x1920
+بترجمة عربية محروقة وتعليق صوتي.
 
-بيستخدم Python القياسي + ffmpeg/ffprobe بس. مفيش مكتبات خارجية، ولا تثبيت،
-ولا تحميل موديلات، ولا خدمة خارجية.
+  ./run.sh script.json out.mp4                       # صمت بطول مقدّر
+  ./run.sh script.json out.mp4 --tts                 # تعليق صوتي مصري من النص
+  ./run.sh script.json out.mp4 --audio-dir my_voice/ # تسجيلك انت
+  ./run.sh script.json out.mp4 --tts --total 60
+  ./run.sh script.json out.mp4 --tts --source film.mp4
 
-  ./run.sh script.json out.mp4
-  ./run.sh script.json out.mp4 --audio-dir my_voice/       # s01.wav, s02.wav ...
-  ./run.sh script.json out.mp4 --audio-dir my_voice/ --total 60
-  ./run.sh script.json out.mp4 --audio-dir my_voice/ --source film.mp4
+المشهد ممكن يكون نص بس، أو نص + صورة: الصورة بتتحرك (زوم وتحريك) مش ثابتة.
+الصوت: --tts بيولّد التعليق من النص (edge-tts، شوف tools/tts_setup.sh)،
+و--audio-dir بياخد تسجيلك، ومن غيرهم بيطلع صمت بطول مقدّر.
 
-مدة الفيديو:
-  الافتراضي: بطول التعليق الصوتي (مجموع المشاهد + الفواصل).
-  --total N : مدة محددة بالثواني. لو أطول من التعليق بنوزّع الزيادة كوقفات على المشاهد.
-  --source F: بطول فيلم عندك. نفس القاعدة: بنطوّل بس، مفيش قص للصوت ولا تسريع.
+مدة الفيديو: بطول التعليق افتراضيًا، أو --total، أو --source. بنطوّل بس.
 """
-import argparse, json, shutil, subprocess, sys, tempfile
+import argparse, json, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 W, H = 1080, 1920
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+DEFAULT_VOICE = "ar-EG-ShakirNeural"
 
 
 def sh(cmd, **kw):
@@ -60,7 +63,46 @@ def _grow(y, h, color, anim, steps=16, hold=False):
     return out
 
 
-def scene_video(path, idx, total, secs):
+def edge_bin():
+    """مكان أداة edge-tts: الـvenv بتاع المستودع الأول، وبعدين PATH."""
+    for c in (REPO / ".venv-tts/bin/edge-tts", REPO / "tools/.venv-tts/bin/edge-tts"):
+        if c.exists():
+            return str(c)
+    return shutil.which("edge-tts")
+
+
+def synth(text, out_wav, voice, rate):
+    """نص -> ملف WAV بتعليق صوتي (edge-tts ثم ffmpeg)."""
+    exe = edge_bin()
+    if not exe:
+        sys.exit("محتاج تعليق صوتي: شغّل  bash tools/tts_setup.sh  مرة واحدة، "
+                 "أو استخدم --audio-dir بتسجيلك، أو --silent من غير صوت.")
+    txt = out_wav.with_suffix(".txt")
+    mp3 = out_wav.with_suffix(".mp3")
+    txt.write_text(text, encoding="utf-8")
+    last = ""
+    for attempt in range(1, 4):          # الخدمة بتقطع أحيانًا: ٣ محاولات
+        r = subprocess.run([str(exe), "--voice", voice, "--rate", rate,
+                            "--file", str(txt), "--write-media", str(mp3)],
+                           capture_output=True)
+        if mp3.exists() and mp3.stat().st_size > 0:
+            break
+        last = (r.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
+        last = last[0]
+        if attempt < 3:
+            time.sleep(2 * attempt)
+    else:
+        txt.unlink(missing_ok=True)
+        sys.exit(f"فشل توليد الصوت من الخدمة بعد ٣ محاولات: {last}\n"
+                 f"جرّب تاني، أو استخدم --voice ar-EG-SalmaNeural، "
+                 f"أو --audio-dir بتسجيلك.")
+    sh(["ffmpeg", "-y", "-v", "error", "-i", str(mp3), "-ar", "48000", "-ac", "1",
+        str(out_wav)])
+    txt.unlink(missing_ok=True)
+    mp3.unlink(missing_ok=True)
+
+
+def scene_video(path, idx, total, secs, image=None, motion=0):
     """مشهد متحرك: خلفية متدرجة، شريط بيكبر، رقم المشهد بيدخل من الشمال،
     عدّاد بيظهر، سهم بيتحرك يمين->شمال، وشريط تقدم بيتملي."""
     font = FONT if Path(FONT).exists() else ""
@@ -90,12 +132,46 @@ def scene_video(path, idx, total, secs):
              f"color=0xFFFFFF@0.8:t=fill:enable='gte(t,{anim:.3f})'")
     # شريط التقدم: بيتملي على طول المشهد
     f += _grow(H - 10, 10, "0x4ECDC4", max(secs, 0.1), steps=40)
+    if image:
+        # صورة متحركة: زوم داخل/خارج أو تحريك يمين/شمال (مش صورة ثابتة)
+        frames = max(2, int(round(secs * 25)))
+        m = motion % 4
+        cx, cy = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+        if m == 0:
+            z, x, y = "min(zoom+0.0010,1.20)", cx, cy
+        elif m == 1:
+            z, x, y = "if(eq(on,1),1.20,max(zoom-0.0010,1.0))", cx, cy
+        elif m == 2:
+            z, x, y = "1.16", f"(iw-iw/zoom)*on/{frames}", cy
+        else:
+            z, x, y = "1.16", f"(iw-iw/zoom)*(1-on/{frames})", cy
+        pre = (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,"
+               f"crop={W * 2}:{H * 2},"
+               f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps=25")
+        sh(["ffmpeg", "-y", "-v", "error", "-i", str(image),
+            "-vf", pre + "," + ",".join(f), "-t", f"{secs:.3f}", "-r", "25",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", path])
+        return path
     sh(["ffmpeg", "-y", "-v", "error",
         "-f", "lavfi", "-i",
         f"gradients=s={W}x{H}:c0=0x0A1C2C:c1=0x185C70:d={secs:.3f}:speed=0",
         "-vf", ",".join(f), "-t", f"{secs:.3f}", "-r", "25", "-c:v", "libx264",
         "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", path])
     return path
+
+
+def scene_image(sc):
+    """مسار الصورة لو المشهد فيه صورة، وإلا None. المسار نسبي لملف السكريبت."""
+    img = sc.get("image")
+    if not img:
+        return None
+    p = Path(img)
+    if not p.is_absolute():
+        p = SCRIPT_DIR / p
+    if not p.exists():
+        sys.exit(f"مفيش صورة: {p}")
+    return p
 
 
 def ass_time(x):
@@ -109,6 +185,11 @@ def main():
     ap.add_argument("output")
     ap.add_argument("--audio-dir", default=None,
                     help="مجلد فيه s01.wav, s02.wav ... بترتيب المشاهد (اختياري)")
+    ap.add_argument("--tts", action="store_true",
+                    help="ولّد التعليق من نص السكريبت (محتاج bash tools/tts_setup.sh مرة)")
+    ap.add_argument("--voice", default=DEFAULT_VOICE, help="صوت التعليق (افتراضي مصري)")
+    ap.add_argument("--rate", default="+8%", help="سرعة التعليق")
+    ap.add_argument("--silent", action="store_true", help="صمت بطول مقدّر (افتراضي)")
     ap.add_argument("--gap", type=float, default=0.35)
     ap.add_argument("--total", type=float, default=None,
                     help="مدة الفيديو بالثواني. لو أطول من التعليق بنضيف وقفات، مفيش قص")
@@ -117,6 +198,8 @@ def main():
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
 
+    global SCRIPT_DIR
+    SCRIPT_DIR = Path(a.script).resolve().parent
     data = json.loads(Path(a.script).read_text(encoding="utf-8"))
     scenes = data["scenes"]
     if not scenes:
@@ -135,6 +218,10 @@ def main():
                 if not src.exists():
                     sys.exit(f"مفيش ملف صوت للمشهد {i}: {src}")
                 trim_silence(src, w)
+            elif a.tts:
+                raw = work / f"s{i:02d}.raw.wav"
+                synth(sc["text"], raw, a.voice, a.rate)
+                trim_silence(raw, w)
             else:
                 secs = max(1.5, len(sc["text"].split()) / 2.6 + 0.6)
                 sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
@@ -166,7 +253,8 @@ def main():
         total_len = t
 
         print(f"2/4 مشاهد متحركة ({len(scenes)})")
-        segs = [scene_video(work / f"seg{i:02d}.mp4", i, len(scenes), scene_dur[i - 1])
+        segs = [scene_video(work / f"seg{i:02d}.mp4", i, len(scenes), scene_dur[i - 1],
+                            image=scene_image(scenes[i - 1]), motion=i - 1)
                 for i in range(1, len(scenes) + 1)]
         gap_seg = work / "gap.mp4"
         sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
