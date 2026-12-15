@@ -1,0 +1,9 @@
+out/
+*.mp4
+*.wav
+*.mp3
+*.srt
+*.ass
+__pycache__/
+*.pyc
+.venv/
