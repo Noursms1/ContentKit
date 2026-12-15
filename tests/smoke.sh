@@ -3,7 +3,8 @@
 set -u
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$ROOT"
-pass(){ echo "PASS $1"; }; fail(){ echo "FAIL $1 :: $2"; }
+FAIL_N=0
+pass(){ echo "PASS $1"; }; fail(){ FAIL_N=$((FAIL_N+1)); echo "FAIL $1 :: $2"; }
 command -v python3 >/dev/null && pass "python3" || fail python3 "مش موجود"
 command -v ffmpeg  >/dev/null && pass "ffmpeg"  || fail ffmpeg  "مش موجود"
 command -v ffprobe >/dev/null && pass "ffprobe" || fail ffprobe "مش موجود"
@@ -13,3 +14,5 @@ if ./templates/explainer_ar/run.sh templates/explainer_ar/script.example.json /t
 else
   fail "القالب" "شوف /tmp/ci_smoke/log"; tail -5 /tmp/ci_smoke/log
 fi
+
+exit $([ "$FAIL_N" -eq 0 ] && echo 0 || echo 1)

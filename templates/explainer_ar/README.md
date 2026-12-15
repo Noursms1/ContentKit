@@ -53,6 +53,15 @@
 بـ`cast`. مثال كامل: `samples/script_cinematic.json` و`samples/script_consistent.json`.
 الحدود والتفاصيل: [docs/توليد-الصور.md](../../docs/توليد-الصور.md).
 
+## موسيقى وترجمة SRT
+
+- موسيقى خلفية افتراضيًا: نغمات مولّدة بـ`bash tools/make_music.sh` (FFmpeg بس،
+  مفيش حقوق لطرف تالت)، وبتنزل لوحدها وقت الكلام بـsidechain compression.
+  `--music calm|warm|pulse|PATH`، `--music-volume 0.35`، `--no-music`.
+- ملف `out.srt` بيتكتب جنب الفيديو بنفس توقيتات الترجمة المحروقة: `--srt PATH` أو
+  `--no-srt`.
+- `--from-text narration.txt` بياخد سطر لكل مشهد بدل JSON.
+
 ## المدة
 
 - الافتراضي: بطول التعليق = مجموع المشاهد + فواصل ٠.٣٥ ث.

@@ -381,60 +381,258 @@ def ass_time(x):
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
+def srt_time(x):
+    """وقت SRT: HH:MM:SS,mmm"""
+    ms = int(round(max(x, 0.0) * 1000))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def write_srt(path, scenes, starts, durs):
+    """ملف ترجمة .srt بنفس توقيتات الترجمة المحروقة بالظبط.
+
+    التوقيت جاي من مدة كل مقطع صوتي الحقيقية بعد القص، مش من تقدير، عشان
+    الترجمة تفضل متطابقة مع الكلام حتى لو المشهد خد وقفة زيادة.
+    """
+    cues = []
+    for i, sc in enumerate(scenes):
+        t0 = starts[i]
+        t1 = t0 + max(durs[i], 0.5)
+        cues.append(f"{i + 1}\n{srt_time(t0)} --> {srt_time(t1)}\n{sc['text'].strip()}\n")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # UTF-8 من غير BOM: libass وVLC وYouTube بيفهموه، والـBOM بيطلع مربع في الأول
+    path.write_text("\n".join(cues), encoding="utf-8", newline="\n")
+    return path
+
+
+# ===== موسيقى خلفية =====
+BEDS = {"calm": "bed-calm.wav", "warm": "bed-warm.wav", "pulse": "bed-pulse.wav"}
+MUSIC_DIR = REPO / "templates" / "explainer_ar" / "assets" / "music"
+
+
+def music_bed(name):
+    """موسيقى مولّدة بالسكربت (مفيش تراخيص لطرف تالت)، وبتتولد لوحدها أول مرة."""
+    f = MUSIC_DIR / BEDS[name]
+    if not f.exists():
+        print(f"   بنولّد موسيقى \"{name}\" أول مرة (FFmpeg بس)…")
+        sh(["bash", str(REPO / "tools" / "make_music.sh"), str(MUSIC_DIR), name])
+    if not f.exists():
+        raise BadScript(f"مش قادر أولّد موسيقى في {MUSIC_DIR}. "
+                        f"شغّل  bash tools/make_music.sh  وشوف رسالة الخطأ.")
+    return f
+
+
+def resolve_music(a):
+    """موسيقى الخلفية: اسم جاهز، أو مسار ملف، أو مفيش."""
+    if a.no_music:
+        return None
+    m = (a.music or "").strip()
+    if m in ("", "none", "no"):
+        return None
+    if m in ("auto", "default"):
+        m = "calm"
+    if m in BEDS:
+        return music_bed(m)
+    p = Path(m).expanduser()
+    if not p.is_absolute():
+        p = Path.cwd() / p
+    if not p.exists():
+        raise BadScript(f"مفيش ملف موسيقى على المسار {p}\n"
+                        f"   المتاح جاهز: {', '.join(BEDS)} — أو حط مسار ملف عندك، "
+                        f"أو --no-music.")
+    return p
+
+
+# ===== تحقق من السكريبت =====
+class BadScript(Exception):
+    """خطأ في السكريبت، بيتطبع كرسالة عربية واضحة من غير stack trace."""
+
+
+MOTIONS = {"push_in", "push_out", "drift_right", "drift_left", "bob", "parallax"}
+
+
+def load_data(a):
+    """بيقرا المشاهد من JSON أو من ملف نصي (--from-text)."""
+    if a.from_text:
+        if a.script:
+            raise BadScript("استخدم واحد: ملف السكريبت أو --from-text، مش الاتنين مع بعض.")
+        p = Path(a.from_text).expanduser()
+        if not p.exists():
+            raise BadScript(f"مفيش ملف النص: {p}")
+        lines = p.read_text(encoding="utf-8-sig").splitlines()
+        texts = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
+        if not texts:
+            raise BadScript(f"ملف النص فاضي: {p}\n"
+                            f"   كل سطر مش متجاهَل بيتحول لمشهد، والسطور الفاضية "
+                            f"واللي بتبدأ بـ# بتتجاهل.")
+        print(f"   من نص: {len(texts)} مشهد ({p.name})")
+        return {"scenes": [{"text": t} for t in texts]}
+
+    if not a.script:
+        raise BadScript("محتاج ملف السكريبت:  ./run.sh script.json out.mp4\n"
+                        "   أو ملف نص فيه سطر لكل مشهد:  ./run.sh --from-text n.txt out.mp4")
+    p = Path(a.script).expanduser()
+    if not p.exists():
+        raise BadScript(f"مفيش ملف السكريبت: {p}")
+    raw = p.read_text(encoding="utf-8-sig")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise BadScript(
+            f"ملف السكريبت مش JSON سليم: {p}\n"
+            f"   السطر {e.lineno}، العمود {e.colno}: {e.msg}\n"
+            f"   الأسباب الشايعة: فاصلة زيادة قبل }} أو ]، علامة تنصيص ناقصة، "
+            f"أو شرطة/فاصلة عربية (،) بدل الإنجليزية (,).\n"
+            f"   للفحص: python3 -m json.tool \"{p}\"")
+    if not isinstance(data, dict):
+        raise BadScript("السكريبت لازم يكون كائن JSON فيه \"scenes\"، "
+                        "زي: {\"scenes\": [{\"text\": \"سطر\"}]}")
+    return data
+
+
+def validate(data, scenes):
+    """يتأكد من السكريبت كله قبل أي رسم: رسالة عربية، رقم المشهد، والحل."""
+    registry = data.get("characters") or {}
+    if not isinstance(registry, dict):
+        raise BadScript("\"characters\" لازم يكون كائن: كل شخصية باسمها وجواها \"look\".")
+    for name, c in registry.items():
+        if not isinstance(c, dict) or not str(c.get("look") or "").strip():
+            raise BadScript(f"الشخصية \"{name}\" في characters ناقصة: لازم يكون فيها "
+                            f"\"look\" بوصف الشكل، ونفس الوصف بيتكرر في كل مشهد.")
+    if not isinstance(scenes, list):
+        raise BadScript("\"scenes\" لازم تكون قائمة [...] فيها مشهد لكل سطر.")
+    if not scenes:
+        raise BadScript("\"scenes\" فاضية: ضيف مشهد واحد على الأقل.")
+    total = len(scenes)
+    shots = ", ".join(sorted(set(SHOT_MAP)))
+    for i, sc in enumerate(scenes, 1):
+        where = f"المشهد {i} من {total}"
+        if not isinstance(sc, dict):
+            raise BadScript(f"{where}: لازم يكون كائن زي {{\"text\": \"...\"}}.")
+        text = sc.get("text")
+        if text is None:
+            raise BadScript(f"{where}: مفيش \"text\". ضيف سطر التعليق: "
+                            f"{{\"text\": \"...\"}}.")
+        if not isinstance(text, str) or not text.strip():
+            raise BadScript(f"{where}: \"text\" فاضي. اكتب سطر التعليق، أو شيل المشهد.")
+        shot = str(sc.get("shot") or "").strip()
+        if shot and shot.lower() not in SHOT_MAP:
+            raise BadScript(f"{where}: نوع اللقطة \"{shot}\" مش معروف.\n"
+                            f"   المتاح: {shots}")
+        for name in sc.get("cast") or []:
+            if name not in registry:
+                defined = ", ".join(sorted(registry)) or "مفيش ولا شخصية معرّفة"
+                raise BadScript(f"{where}: بيستدعي شخصية \"{name}\" مش موجودة في "
+                                f"characters.\n   المعرّف: {defined}")
+        motion = sc.get("motion")
+        if isinstance(motion, str) and motion not in MOTIONS:
+            raise BadScript(f"{where}: حركة \"{motion}\" مش معروفة.\n"
+                            f"   المتاح: {', '.join(sorted(MOTIONS))}")
+        style = sc.get("number_style")
+        if style and style not in ("center", "corner"):
+            raise BadScript(f"{where}: \"number_style\" لازم center أو corner، "
+                            f"مش \"{style}\".")
+        img = sc.get("image")
+        if img:
+            p = Path(str(img)).expanduser()
+            if not p.is_absolute():
+                p = SCRIPT_DIR / p
+            if not p.exists():
+                raise BadScript(f"{where}: مفيش صورة على المسار {p}\n"
+                                f"   المسار نسبي لمكان ملف السكريبت، أو حط مسار مطلق، "
+                                f"أو شيل \"image\" وخلي المشهد خلفية متدرجة.")
+    return registry
+
+
+def check_audio_dir(a, total):
+    """ملفات التسجيل: رسالة واضحة بأول مشهد ناقص بدل ما تقع في نص الشغل."""
+    if not a.audio_dir:
+        return
+    d = Path(a.audio_dir).expanduser()
+    if not d.is_dir():
+        raise BadScript(f"مجلد الصوت مش موجود: {d}")
+    for i in range(1, total + 1):
+        if not (d / f"s{i:02d}.wav").exists():
+            raise BadScript(f"مفيش ملف صوت للمشهد {i} من {total}: {d / f's{i:02d}.wav'}\n"
+                            f"   سمّي التسجيلات s01.wav وs02.wav … بنفس ترتيب المشاهد.")
+
+
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("script")
-    ap.add_argument("output")
+    ap = argparse.ArgumentParser(
+        description="سكريبت JSON أو ملف نص -> فيديو عمودي بترجمة عربية.")
+    ap.add_argument("script", nargs="?", help="ملف السكريبت JSON")
+    ap.add_argument("output", help="ملف الفيديو الناتج (mp4)")
+    ap.add_argument("--from-text", default=None,
+                    help="ملف نص عادي: كل سطر مشهد (بدل JSON)")
     ap.add_argument("--audio-dir", default=None,
-                    help="مجلد فيه s01.wav, s02.wav ... بترتيب المشاهد (اختياري)")
+                    help="مجلد فيه s01.wav, s02.wav ... بدل التوليد")
     ap.add_argument("--tts", action="store_true",
-                    help="ولّد التعليق من نص السكريبت (محتاج bash tools/tts_setup.sh مرة)")
+                    help="يولّد التعليق الصوتي من نص المشاهد")
     ap.add_argument("--voice", default=DEFAULT_VOICE, help="صوت التعليق (افتراضي مصري)")
     ap.add_argument("--rate", default="+8%", help="سرعة التعليق")
     ap.add_argument("--silent", action="store_true", help="صمت بطول مقدّر (افتراضي)")
     ap.add_argument("--gap", type=float, default=0.35)
+    ap.add_argument("--music", default="auto",
+                    help="موسيقى خلفية: auto (افتراضي) أو calm/warm/pulse أو مسار ملف، "
+                         "أو none")
+    ap.add_argument("--music-volume", type=float, default=0.35,
+                    help="مستوى الموسيقى تحت الكلام (افتراضي ٠.٣٥)")
+    ap.add_argument("--no-music", action="store_true", help="فيديو من غير موسيقى")
+    ap.add_argument("--srt", default=None,
+                    help="مسار ملف الترجمة (افتراضي: جنب الفيديو بنفس الاسم)")
+    ap.add_argument("--no-srt", action="store_true", help="مفيش ملف ترجمة")
     ap.add_argument("--image-source", choices=["auto", "ai", "drawn"], default="auto",
-                    help="صور المشاهد: ai من الخدمة المجانية، drawn الوضع المرسوم، "
-                         "auto بيجرب الخدمة وبيرجع لـdrawn لو فشلت")
+                    help="auto: خدمة مجانية لو فيه وصف سينمائي، وإلا رسم")
     ap.add_argument("--image-cache", default=None,
-                    help="مجلد كاش الصور (افتراضي assets/images جنب السكريبت)")
+                    help="مجلد كاش الصور (افتراضي: assets/images جنب السكريبت)")
     ap.add_argument("--image-max-wait", type=float, default=180,
-                    help="أقصى انتظار للصورة الواحدة بالثواني (افتراضي 180)")
+                    help="أقصى انتظار لخدمة الصور قبل الرجوع للرسم")
     ap.add_argument("--image-seed", type=int, default=None,
-                    help="بذرة الصور: نفس الوصف + نفس البذرة = نفس الصورة")
+                    help="بذرة التوليد (نفس البذرة = صورة قريبة)")
     ap.add_argument("--encode-preset", default="medium",
                     help="preset ترميز x264 للتصدير النهائي (medium افتراضي، veryfast أسرع)")
     ap.add_argument("--number-style", choices=["center", "corner"], default="center",
-                    help="شكل رقم المشهد: center الرقم الكبير في النص (الافتراضي)، "
-                         "corner رقم صغير في الركن فوق الترجمة والكادر كله للصورة")
+                    help="رقم المشهد: كبير في النص، أو صغير فوق شريط الترجمة")
     ap.add_argument("--crop-top", type=float, default=0.0,
-                    help="اقصص نسبة من فوق كل صورة قبل الرندر (0.3 = ٣٠ بالمئة) عشان "
-                         "وش الممثل يطلع فوق شريط رقم المشهد")
+                    help="قص نسبة من أعلى الصورة قبل الحركة (٠ = مفيش)")
     ap.add_argument("--images-only", action="store_true",
-                    help="ولّد الصور بس واطلع (مفيد مع حد الخدمة المجاني)")
+                    help="يولّد الصور بس ويقف")
     ap.add_argument("--total", type=float, default=None,
-                    help="مدة الفيديو بالثواني. لو أطول من التعليق بنضيف وقفات، مفيش قص")
-    ap.add_argument("--source", default=None,
-                    help="فيديو مرجعي: نستخدم طوله كمدة. بنطوّل بس، مفيش قص")
+                    help="مدة الفيديو بالثواني (بيطوّل بس)")
+    ap.add_argument("--source", default=None, help="فيديو تاخد منه المدة")
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
 
     global SCRIPT_DIR
-    SCRIPT_DIR = Path(a.script).resolve().parent
-    data = json.loads(Path(a.script).read_text(encoding="utf-8"))
-    scenes = data["scenes"]
-    if not scenes:
-        sys.exit("السكريبت فاضي")
+    if a.script:
+        SCRIPT_DIR = Path(a.script).expanduser().resolve().parent
+    elif a.from_text:
+        SCRIPT_DIR = Path(a.from_text).expanduser().resolve().parent
+    else:
+        SCRIPT_DIR = Path.cwd()
 
-    out = Path(a.output).resolve()
+    data = load_data(a)
+    scenes = data.get("scenes")
+    registry = validate(data, scenes)
+    if a.music_volume < 0 or a.music_volume > 2:
+        raise BadScript("--music-volume لازم يكون بين ٠ و٢ (٠.٢٢ يعني ٢٢٪ من صوت الكلام).")
+    check_audio_dir(a, len(scenes))
+    music = resolve_music(a)
+
+    out = Path(a.output).expanduser().resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
+    srt_out = None
+    if not a.no_srt:
+        srt_out = Path(a.srt).expanduser() if a.srt else out.with_suffix(".srt")
     cache = Path(a.image_cache) if a.image_cache else SCRIPT_DIR / "assets" / "images"
     cache.mkdir(parents=True, exist_ok=True)
     mpath = cache / "manifest.json"
     manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {}
 
     print(f"0/4 صور {len(scenes)} مشهد (المصدر: {a.image_source})")
-    registry = data.get("characters") or {}
     images = [resolve_image(sc, i, a, cache, manifest, registry)
               for i, sc in enumerate(scenes, 1)]
     made = sum(1 for k in manifest if manifest[k].get("file"))
@@ -450,10 +648,7 @@ def main():
         for i, sc in enumerate(scenes, 1):
             w = work / f"s{i:02d}.wav"
             if a.audio_dir:
-                src = Path(a.audio_dir) / f"s{i:02d}.wav"
-                if not src.exists():
-                    sys.exit(f"مفيش ملف صوت للمشهد {i}: {src}")
-                trim_silence(src, w)
+                trim_silence(Path(a.audio_dir).expanduser() / f"s{i:02d}.wav", w)
             elif a.tts:
                 raw = work / f"s{i:02d}.raw.wav"
                 synth(sc["text"], raw, a.voice, a.rate)
@@ -487,6 +682,9 @@ def main():
             starts.append(t)
             t += d + (a.gap if i < len(scene_dur) - 1 else 0)
         total_len = t
+
+        if srt_out:
+            write_srt(srt_out, scenes, starts, scene_dur)
 
         print(f"2/4 مشاهد متحركة ({len(scenes)})")
         mask_png = work / "mask.png"
@@ -553,19 +751,59 @@ def main():
         (work / "subs.ass").write_text("\n".join(ass), encoding="utf-8")
 
         print("4/4 تصدير")
-        sh(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", voice,
-            "-vf", "subtitles=subs.ass",
-            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
-            "-c:v", "libx264", "-preset", a.encode_preset, "-crf", "20", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-shortest",
-            "-movflags", "+faststart", out], cwd=work)
-        print(f"خلص: {out}  ({out.stat().st_size/1e6:.2f} MB, {dur(out):.1f}s)")
+        loud = "loudnorm=I=-16:TP=-1.5:LRA=11"
+        if music:
+            # الموسيقى بتتنخفض لوحدها وقت الكلام عن طريق sidechain compression:
+            # الصوت هو الـsidechain، فكل ما الكلام يبان الموسيقى تنزل وترجع في الفراغات.
+            ducked = work / "music_ducked.wav"
+            fade_out = max(total_len - 2.0, 0.0)
+            sh(["ffmpeg", "-y", "-v", "error", "-stream_loop", "-1", "-i", str(music),
+                "-i", str(voice), "-filter_complex",
+                (f"[0:a]atrim=0:{total_len:.3f},asetpts=PTS-STARTPTS,"
+                 f"volume={a.music_volume},afade=t=in:d=1.5,"
+                 f"afade=t=out:st={fade_out:.2f}:d=2[mus];"
+                 f"[mus][1:a]sidechaincompress=threshold=0.03:ratio=12:"
+                 f"attack=15:release=400[duck]"),
+                "-map", "[duck]", "-ar", "48000", "-ac", "1", ducked])
+            fc = (f"[1:a][2:a]amix=inputs=2:normalize=0:duration=longest,"
+                  f"alimiter=limit=0.95,{loud}[a]")
+            sh(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", voice, "-i", ducked,
+                "-filter_complex", f"[0:v]subtitles=subs.ass[v];{fc}",
+                "-map", "[v]", "-map", "[a]",
+                "-c:v", "libx264", "-preset", a.encode_preset, "-crf", "20",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
+                "-shortest", "-movflags", "+faststart", out], cwd=work)
+            print(f"   موسيقى: {music.name} بمستوى {a.music_volume:.2f} مع ducking")
+        else:
+            sh(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", voice,
+                "-vf", "subtitles=subs.ass",
+                "-af", loud,
+                "-c:v", "libx264", "-preset", a.encode_preset, "-crf", "20",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
+                "-shortest", "-movflags", "+faststart", out], cwd=work)
+        print(f"خلص: {out}  ({out.stat().st_size / 1e6:.2f} MB, {dur(out):.1f}s)")
+        if srt_out:
+            print(f"الترجمة: {srt_out}  ({len(scenes)} سطر)")
+        if a.keep:
+            print(f"ملفات الشغل: {work}")
     finally:
         if not a.keep:
             shutil.rmtree(work, ignore_errors=True)
-        else:
-            print(f"ملفات الشغل: {work}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BadScript as e:
+        sys.exit(f"خطأ: {e}")
+    except KeyboardInterrupt:
+        sys.exit("اتوقفت.")
+    except subprocess.CalledProcessError as e:
+        cmd = " ".join(str(c) for c in (e.cmd or []))[:300]
+        sys.exit(f"أمر خارجي فشل (كود {e.returncode}).\n"
+                 f"   الأمر: {cmd}\n"
+                 f"   ده غالبًا FFmpeg: جرّب من غير --music أو من غير --tts، "
+                 f"وبص على رسالة الخطأ اللي فوق.")
+    except Exception as e:                       # مفيش stack trace للمستخدم
+        sys.exit(f"خطأ غير متوقع: {type(e).__name__}: {e}\n"
+                 f"   ابعت الرسالة دي مع السكريبت لو المشكلة اتكررت.")
