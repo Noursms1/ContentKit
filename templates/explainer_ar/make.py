@@ -152,8 +152,26 @@ def synth(text, out_wav, voice, rate):
     mp3.unlink(missing_ok=True)
 
 
+def bg_gradient(path, seed):
+    """خلفية متدرجة ثابتة ومتكررة: نفس البذرة = نفس الخلفية بالبكسل.
+
+    بدل فلتر gradients (اللي بيغيّر اتجاهه كل تشغيل)، بنحسب الصورة مرة واحدة
+    بمعادلة geq: اتجاه التدرج بيتحدد من البذرة، فالسكريبت بيدي نفس الفيديو دايمًا.
+    """
+    k = (int(seed) * 2654435761) % 1000
+    ax = k / 1000.0                       # وزن المحور الأفقي، والباقي للرأسي
+    ay = 1.0 - ax
+    # c0 = 0x0A1C2C (10,28,44) و c1 = 0x185C70 (24,92,112)
+    px = f"clip((X/{W})*{ax:.3f}+(Y/{H})*{ay:.3f},0,1)"
+    sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+        "-i", f"color=c=black:s={W}x{H}",
+        "-vf", f"format=rgb24,geq=r='10+14*{px}':g='28+64*{px}':b='44+68*{px}'",
+        "-frames:v", "1", path])
+    return path
+
+
 def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
-                number_style="center", mask=None):
+                number_style="center", mask=None, seed=0):
     """مشهد متحرك: خلفية متدرجة، شريط بيكبر، رقم المشهد بيدخل من الشمال،
     عدّاد بيظهر، سهم بيتحرك يمين->شمال، وشريط تقدم بيتملي."""
     font = FONT if Path(FONT).exists() else ""
@@ -245,9 +263,8 @@ def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
                 "-vf", vf, "-t", f"{secs:.3f}", "-r", "25", "-c:v", "libx264",
                 "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", path])
         return path
-    sh(["ffmpeg", "-y", "-v", "error",
-        "-f", "lavfi", "-i",
-        f"gradients=s={W}x{H}:c0=0x0A1C2C:c1=0x185C70:d={secs:.3f}:speed=0",
+    bg = bg_gradient(path.with_suffix(".bg.png"), seed)
+    sh(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(bg),
         "-vf", ",".join(f), "-t", f"{secs:.3f}", "-r", "25", "-c:v", "libx264",
         "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", path])
     return path
@@ -772,7 +789,7 @@ def main():
                             image=images[i - 1], motion=scenes[i - 1].get("motion", i - 1),
                             crop_top=float(scenes[i - 1].get("crop_top", a.crop_top) or 0),
                             number_style=scenes[i - 1].get("number_style", a.number_style),
-                            mask=mask_png)
+                            mask=mask_png, seed=(a.image_seed or 1000) + i)
                 for i in range(1, len(scenes) + 1)]
         gap_seg = work / "gap.mp4"
         sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
