@@ -17,7 +17,7 @@
 
 مدة الفيديو: بطول التعليق افتراضيًا، أو --total، أو --source. بنطوّل بس.
 """
-import argparse, hashlib, json, os, shutil, subprocess, sys, tempfile, time
+import argparse, concurrent.futures, hashlib, json, os, shutil, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
@@ -894,6 +894,9 @@ def main():
     ap.add_argument("--total", type=float, default=None,
                     help="مدة الفيديو بالثواني (بيطوّل بس)")
     ap.add_argument("--source", default=None, help="فيديو تاخد منه المدة")
+    ap.add_argument("--jobs", type=int, default=1,
+                    help="عدد المشاهد اللي تترندر في نفس الوقت (افتراضي ١). "
+                         "المشاهد مستقلة، فالزيادة بتسرّع.")
     ap.add_argument("--karaoke", action="store_true",
                     help="ترجمة كلمة بكلمة (\k) بتوقيتات edge-tts")
     ap.add_argument("--format", default=None, choices=list(FORMATS),
@@ -1036,13 +1039,23 @@ def main():
                         "/(2*%d*%d))'" % (W // 2, W // 2, int(H * 0.46), int(H * 0.46),
                                           int(W * 0.36), int(W * 0.36))),
                 "-frames:v", "1", str(mask_png)])
-        segs = [scene_video(work / f"seg{i:02d}.mp4", i, len(scenes), scene_dur[i - 1],
-                            image=images[i - 1], motion=scenes[i - 1].get("motion", i - 1),
-                            crop_top=float(scenes[i - 1].get("crop_top", a.crop_top) or 0),
-                            number_style=scenes[i - 1].get("number_style", a.number_style),
-                            mask=mask_png, seed=(a.image_seed or 1000) + i,
-                            theme=theme)
-                for i in range(1, len(scenes) + 1)]
+        def one(i):
+            return scene_video(work / f"seg{i:02d}.mp4", i, len(scenes), scene_dur[i - 1],
+                               image=images[i - 1],
+                               motion=scenes[i - 1].get("motion", i - 1),
+                               crop_top=float(scenes[i - 1].get("crop_top", a.crop_top) or 0),
+                               number_style=scenes[i - 1].get("number_style", a.number_style),
+                               mask=mask_png, seed=(a.image_seed or 1000) + i,
+                               theme=theme)
+
+        jobs = max(1, min(int(a.jobs), len(scenes)))
+        if jobs > 1:
+            cpus = os.cpu_count() or 1
+            print(f"   رندر متوازي: {jobs} مشهد في نفس الوقت ({cpus} نواة متاحة)")
+            if jobs > cpus:
+                print("   تنبيه: عدد المهام أكبر من الأنوية، فالزيادة مش هتسرّع")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            segs = list(pool.map(one, range(1, len(scenes) + 1)))
         gap_seg = work / "gap.mp4"
         sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
             f"color=c={theme['gap']}:s={W}x{H}:d={a.gap}", "-r", "25", "-c:v", "libx264",
