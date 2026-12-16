@@ -813,6 +813,93 @@ class BadScript(Exception):
 
 MOTIONS = {"push_in", "push_out", "drift_right", "drift_left", "bob", "parallax"}
 
+# مخطط السكريبت: بيوصف الشكل المسموح، وبيتطبع بـ--schema لتحرير أسهل في أي محرر.
+SCHEMA = {
+    "type": "object",
+    "required": ["scenes"],
+    "properties": {
+        "format": {"type": "string", "enum": list(FORMATS)},
+        "theme": {"type": ["string", "object"]},
+        "characters": {"type": "object"},
+        "scenes": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "required": ["text"],
+                "properties": {
+                    "text": {"type": "string", "minLength": 1},
+                    "image": {"type": "string"},
+                    "shot": {"type": "string", "enum": sorted(set(SHOT_MAP))},
+                    "scene": {"type": "string"},
+                    "image_prompt": {"type": "string"},
+                    "cast": {"type": "array", "items": {"type": "string"}},
+                    "characters": {"type": "array"},
+                    "lens": {"type": "string"},
+                    "light": {"type": "string"},
+                    "motion": {"type": "string", "enum": sorted(MOTIONS)},
+                    "number_style": {"type": "string", "enum": ["center", "corner"]},
+                    "crop_top": {"type": "number"},
+                },
+            },
+        },
+    },
+}
+
+TYPE_AR = {"object": "كائن", "array": "قائمة", "string": "نص", "number": "رقم",
+           "integer": "رقم صحيح", "boolean": "صح/غلط"}
+
+
+def schema_check(data):
+    """تحقق من الشكل حسب SCHEMA، برسائل عربية فيها المسار بالظبط."""
+    errs = []
+
+    def type_ok(v, want):
+        want = want if isinstance(want, list) else [want]
+        checks = {"object": lambda x: isinstance(x, dict),
+                  "array": lambda x: isinstance(x, list),
+                  "string": lambda x: isinstance(x, str),
+                  "number": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool),
+                  "integer": lambda x: isinstance(x, int) and not isinstance(x, bool),
+                  "boolean": lambda x: isinstance(x, bool)}
+        return any(checks[w](v) for w in want if w in checks)
+
+    for key, spec in SCHEMA["properties"].items():
+        if key not in data:
+            continue
+        if not type_ok(data[key], spec["type"]):
+            want = spec["type"] if isinstance(spec["type"], list) else [spec["type"]]
+            errs.append(f'"{key}" لازم يكون {" أو ".join(TYPE_AR.get(w, w) for w in want)}')
+            continue
+        if "enum" in spec and data[key] not in spec["enum"]:
+            errs.append(f'"{key}" لازم يكون واحد من: {", ".join(map(str, spec["enum"]))}')
+
+    for miss in SCHEMA.get("required", []):
+        if miss not in data:
+            errs.append(f'ناقص "{miss}" — السكريبت لازم يكون فيه قائمة مشاهد')
+
+    scenes = data.get("scenes")
+    if isinstance(scenes, list):
+        if not scenes:
+            errs.append('"scenes" فاضية')
+        for i, sc in enumerate(scenes, 1):
+            if not isinstance(sc, dict):
+                errs.append(f"المشهد {i}: لازم يكون كائن")
+                continue
+            for key, spec in SCHEMA["properties"]["scenes"]["items"]["properties"].items():
+                if key not in sc:
+                    continue
+                if not type_ok(sc[key], spec["type"]):
+                    want = spec["type"] if isinstance(spec["type"], list) else [spec["type"]]
+                    errs.append(f"المشهد {i}: \"{key}\" لازم يكون "
+                                f'{" أو ".join(TYPE_AR.get(w, w) for w in want)}')
+                elif "enum" in spec and sc[key] not in spec["enum"]:
+                    errs.append(f'المشهد {i}: "{key}" لازم يكون واحد من: '
+                                f'{", ".join(map(str, spec["enum"]))}')
+            if not str(sc.get("text") or "").strip():
+                errs.append(f'المشهد {i}: "text" فاضي أو ناقص')
+    return errs
+
 
 def load_data(a):
     """بيقرا المشاهد من JSON أو من ملف نصي (--from-text)."""
@@ -970,6 +1057,10 @@ def main():
     ap.add_argument("--jobs", type=int, default=1,
                     help="عدد المشاهد اللي تترندر في نفس الوقت (افتراضي ١). "
                          "المشاهد مستقلة، فالزيادة بتسرّع.")
+    ap.add_argument("--validate-only", action="store_true",
+                    help="يتحقق من السكريبت ويطبع ملخص، من غير رندر")
+    ap.add_argument("--schema", action="store_true",
+                    help="يطبع مخطط السكريبت JSON وينتهي")
     ap.add_argument("--karaoke", action="store_true",
                     help="ترجمة كلمة بكلمة (\k) بتوقيتات edge-tts")
     ap.add_argument("--format", default=None, choices=list(FORMATS),
@@ -990,6 +1081,9 @@ def main():
 
     global SUB_FAMILY, W, H, IMG_W, IMG_H
     SUB_FAMILY = arabic_font_family()
+    if a.schema:
+        print(json.dumps(SCHEMA, ensure_ascii=False, indent=2))
+        return
     data = load_data(a)
     fmt = (a.format or data.get("format") or "9:16")
     if fmt not in FORMATS:
@@ -1019,6 +1113,21 @@ def main():
     if karaoke_on and (a.silent or a.audio_dir):
         print("   تنبيه: الكاريوكي محتاج توقيتات edge-tts، فمش هيشتغل من غير --tts")
         karaoke_on = False
+    if a.validate_only:
+        errs = schema_check(data)
+        if errs:
+            raise BadScript("السكريبت فيه مشاكل:\n   " + "\n   ".join(errs))
+        words = sum(len(str(sc.get("text", "")).split()) for sc in scenes)
+        est = words / 2.6 + 0.6 * len(scenes) + 0.35 * max(0, len(scenes) - 1)
+        print("السكريبت سليم ✓")
+        print(f"   مشاهد: {len(scenes)} · كلمات: {words} · مدة تقديرية: {est:.1f} ث")
+        print(f"   مقاس: {fmt} · ثيم: {theme['name']}")
+        print(f"   شخصيات: {', '.join(theme and (data.get('characters') or {}).keys()) or 'مفيش'}")
+        print(f"   صور: {sum(1 for sc in scenes if sc.get('image'))} من ملفات، "
+              f"{sum(1 for sc in scenes if has_cinematic(sc))} من وصف سينمائي")
+        print(f"   مزوّد الصور: {provider_of(a)} · موسيقى: "
+              f"{'مفيش' if a.no_music else (a.music or 'auto')}")
+        return
     music = resolve_music(a)
 
     out = Path(a.output).expanduser().resolve()
