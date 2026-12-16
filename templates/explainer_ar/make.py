@@ -1118,6 +1118,8 @@ def main():
                     help="مونتاج تلقائي: الفاصل والانتقال بيتحددوا من وقفات الكلام")
     ap.add_argument("--lexicon", default=None,
                     help="ملف قاموس تشكيل JSON (افتراضيًا tashkeel.json جنب السكريبت)")
+    ap.add_argument("--tashkeel", default="off", choices=["off", "auto"],
+                    help="auto: تشكيل تلقائي للتعليق بمكتبة CATT (تثبيت اختياري)")
     ap.add_argument("--tashkeel-report", action="store_true",
                     help="يطبع تغطية التشكيل وينتهي، من غير رندر")
     ap.add_argument("--numbers", action="store_true",
@@ -1192,6 +1194,13 @@ def main():
                 raise BadScript(str(e))
             lex_from = str(lex_path)
 
+    if a.tashkeel == "auto":
+        if a.silent or a.audio_dir:
+            print("   تنبيه: --tashkeel auto بيشكّل التعليق المولّد بس، "
+                  "ومفيش تعليق هنا — هيتجاهل")
+        elif not (tashkeel and tashkeel.auto_available()):
+            raise BadScript(tashkeel.AUTO_HINT if tashkeel else "مكتبة التشكيل مش موجودة")
+
     if a.tashkeel_report:
         print(f"تقرير التشكيل{f' (القاموس: {lex_from})' if lex_from else ''}:")
         for i, sc in enumerate(scenes, 1):
@@ -1247,6 +1256,7 @@ def main():
         wavs, aud = [], []
         scene_words = {}
         lex_hits = [0]
+        auto_hits = [0]
         pauses = []
         auto_edit = bool(a.auto_edit)
         for i, sc in enumerate(scenes, 1):
@@ -1276,6 +1286,9 @@ def main():
                                    if tashkeel else (sc["text"], 0))
                 if n_lex:
                     lex_hits[0] += n_lex
+                if a.tashkeel == "auto" and not a.silent:
+                    tts_text = tashkeel.auto_vocalise(tts_text)
+                    auto_hits[0] += 1
                 synth(tts_text, raw, a.voice, a.rate, want_words=karaoke_on)
                 trim_silence(raw, w)
                 if karaoke_on:
@@ -1343,6 +1356,8 @@ def main():
         if srt_out:
             write_srt(srt_out, scenes, starts, scene_dur)
 
+        if auto_hits[0]:
+            print(f"   تشكيل تلقائي (CATT): {auto_hits[0]} مشهد اتشكّل قبل التعليق")
         if lex_from and lex_hits[0]:
             print(f"   قاموس التشكيل: {lex_hits[0]} كلمة اتبدلت من {Path(lex_from).name}")
         print(f"2/4 مشاهد متحركة ({len(scenes)})")

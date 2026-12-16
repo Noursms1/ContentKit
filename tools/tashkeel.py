@@ -17,6 +17,9 @@ from pathlib import Path
 HARAKAT = set("\u064B\u064C\u064D\u064E\u064F\u0650\u0651\u0652\u0670")
 # الكلمة بمعناها هنا: حروف عربية + الحركات جوّاها (عشان "حاجَة" تتحسب كلمة واحدة)
 WORD_RE = re.compile(r"[\u0621-\u064A\u0671-\u06D3\u064B-\u0652\u0670]+")
+# مجموعة كلمات عربية متصلة بمسافات — الوحدة اللي بنبعتها للتشكيل التلقائي
+ARABIC_RUN = re.compile(r"[\u0621-\u064A\u0671-\u06D3\u064B-\u0652\u0670]+"
+                        r"(?:[ \t]+[\u0621-\u064A\u0671-\u06D3\u064B-\u0652\u0670]+)*")
 
 
 def has_haraka(word):
@@ -43,6 +46,45 @@ def coverage(text):
     return {"total": len(words), "vocalised": vocalised,
             "percent": 100.0 * vocalised / len(words),
             "missing": top}
+
+
+# --- تشكيل تلقائي (اختياري تمامًا) ---------------------------------------
+# المكتبة مش جزء من اعتماديات القالب: اللي عايزها بيثبتها لوحده.
+AUTO_HINT = ("التشكيل التلقائي محتاج مكتبة CATT (اختيارية، مش جزء من القالب):\n"
+             "   pip install catt-tashkeel\n"
+             "   وبعدها شغّل نفس الأمر تاني. من غيرها كل حاجة تانية شغالة عادي.")
+AUTO_MODEL = None
+
+
+def auto_available():
+    try:
+        import catt_tashkeel  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def auto_vocalise(text):
+    """بيشكّل النص بمكتبة CATT. بيرفع SystemExit برسالة عربية لو المكتبة مش مثبتة.
+
+    CATT بيشيل أي حاجة مش عربية (ترقيم، أرقام، إنجليزي)، فبنبعتله كل مجموعة
+    كلمات عربية لوحدها وبنسيب باقي النص زي ما هو بالحرف.
+    """
+    global AUTO_MODEL
+    try:
+        from catt_tashkeel import CATTEncoderDecoder
+    except ImportError:
+        raise SystemExit(AUTO_HINT)
+    if AUTO_MODEL is None:
+        AUTO_MODEL = CATTEncoderDecoder()
+    out = []
+    pos = 0
+    for m in ARABIC_RUN.finditer(text):
+        out.append(text[pos:m.start()])
+        out.append(AUTO_MODEL.do_tashkeel(m.group(0)))
+        pos = m.end()
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def load_lexicon(path):

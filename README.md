@@ -99,6 +99,7 @@ cd templates/explainer_ar
 | `--validate-only` | فحص السكريبت وملخص، من غير رندر |
 | `--numbers` / `--counter` | يشغّل رقم المشهد / العدّاد (مطفيين افتراضيًا) |
 | `--lexicon PATH` | قاموس تشكيل للتعليق الصوتي |
+| `--tashkeel auto` | تشكيل تلقائي للتعليق بمكتبة CATT (تثبيت اختياري: `pip install catt-tashkeel`) |
 | `--tashkeel-report` | تقرير تغطية التشكيل، من غير رندر |
 | `--schema` | مخطط السكريبت JSON |
 | `--format 9:16\|4:5\|1:1\|16:9` | مقاس الفيديو |
