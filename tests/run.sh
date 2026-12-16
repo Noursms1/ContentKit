@@ -5,7 +5,7 @@ set -u
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$ROOT" || exit 1
 
-TESTS=(smoke duration render srt theme format music from_text validation)
+TESTS=(smoke duration render srt theme format karaoke music from_text validation)
 FAILED=()
 for t in "${TESTS[@]}"; do
   echo "=================== $t ==================="

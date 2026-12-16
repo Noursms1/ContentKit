@@ -215,19 +215,49 @@ def edge_bin():
     return shutil.which("edge-tts")
 
 
-def synth(text, out_wav, voice, rate):
+def venv_python():
+    """python بتاع الـvenv اللي فيه edge-tts، أو None."""
+    for c in (REPO / ".venv-tts/bin/python", REPO / "tools/.venv-tts/bin/python"):
+        if c.exists():
+            return str(c)
+    return None
+
+
+def synth_words(text, out_wav, voice, rate):
+    """صوت + توقيت كل كلمة عن طريق tools/tts_words.py. بيرجع True لو نجح."""
+    py = venv_python()
+    script = REPO / "tools" / "tts_words.py"
+    if not py or not script.exists():
+        return False
+    mp3 = out_wav.with_suffix(".mp3")
+    words = out_wav.with_suffix(".words.jsonl")
+    r = subprocess.run([py, str(script), text, voice, rate, str(mp3), str(words)],
+                       capture_output=True)
+    if not (mp3.exists() and mp3.stat().st_size > 0 and words.exists()):
+        return False
+    sh(["ffmpeg", "-y", "-v", "error", "-i", str(mp3), "-ar", "48000", "-ac", "1",
+        str(out_wav)])
+    mp3.unlink(missing_ok=True)
+    return True
+
+
+def synth(text, out_wav, voice, rate, want_words=False):
     """نص -> ملف WAV بتعليق صوتي (edge-tts ثم ffmpeg)."""
+    if want_words and synth_words(text, out_wav, voice, rate):
+        return
     exe = edge_bin()
     if not exe:
         sys.exit("محتاج تعليق صوتي: شغّل  bash tools/tts_setup.sh  مرة واحدة، "
                  "أو استخدم --audio-dir بتسجيلك، أو --silent من غير صوت.")
     txt = out_wav.with_suffix(".txt")
     mp3 = out_wav.with_suffix(".mp3")
+    word_srt = out_wav.with_suffix(".words.srt")
     txt.write_text(text, encoding="utf-8")
     last = ""
     for attempt in range(1, 4):          # الخدمة بتقطع أحيانًا: ٣ محاولات
         r = subprocess.run([str(exe), "--voice", voice, "--rate", rate,
-                            "--file", str(txt), "--write-media", str(mp3)],
+                            "--file", str(txt), "--write-media", str(mp3),
+                            "--write-subtitles", str(word_srt)],
                            capture_output=True)
         if mp3.exists() and mp3.stat().st_size > 0:
             break
@@ -567,6 +597,75 @@ def resolve_image(sc, idx, a, cache, manifest, registry=None):
     return scene_image(sc)
 
 
+def ass_color(hexcolor, alpha="00"):
+    """0xF0B43C -> &H003CB4F0 (ASS بياخد BGR)."""
+    h = str(hexcolor).replace("0x", "").replace("#", "").strip()
+    if len(h) != 6:
+        return "&H00FFFFFF"
+    return f"&H{alpha}{h[4:6]}{h[2:4]}{h[0:2]}".upper()
+
+
+def srt_words(path):
+    """كلمات edge-tts من ملف SRT اللي بيكتبه --write-subtitles: [(start, end, word)]."""
+    words = []
+    try:
+        raw = Path(path).read_text(encoding="utf-8-sig")
+    except OSError:
+        return words
+
+    def t2s(x):
+        h, m, rest = x.split(":")
+        sec, ms = rest.split(",")
+        return int(h) * 3600 + int(m) * 60 + int(sec) + int(ms) / 1000
+
+    for block in raw.replace("\r", "").split("\n\n"):
+        lines = [ln for ln in block.split("\n") if ln.strip()]
+        if len(lines) < 2 or "-->" not in lines[1]:
+            continue
+        a, b = lines[1].split("-->")
+        text = " ".join(lines[2:]).strip()
+        if not text:
+            continue
+        words.append((t2s(a.strip()), t2s(b.strip()), text))
+    return words
+
+
+def speech_offset(raw_wav):
+    """قد إيه اتقص من أول المقطع، عشان نزحزح توقيتات الكلمات على الصوت النهائي."""
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(raw_wav), "-af",
+                              "silencedetect=noise=-40dB:d=0.05", "-f", "null", "-"],
+                             capture_output=True, text=True).stderr
+    except (OSError, subprocess.SubprocessError):
+        return 0.0
+    for line in out.splitlines():
+        if "silence_end:" in line:
+            try:
+                end = float(line.split("silence_end:")[1].split("|")[0].strip())
+            except (IndexError, ValueError):
+                return 0.0
+            return max(0.0, end - 0.08)     # trim_silence بيسيب ٠.٠٨ ث قبل الكلام
+    return 0.0
+
+
+def karaoke_line(words, scene_start, scene_end, accent, text_color):
+    """سطر ASS بتوقيت كلمة بكلمة باستخدام \k.
+
+    الألوان: قبل ما الكلمة تتقال بلون النص، وبعدها بلون الأكسنت (زي الكاريوكي).
+    """
+    if not words:
+        return None
+    parts = []
+    for i, (a, b, w) in enumerate(words):
+        nxt = words[i + 1][0] if i + 1 < len(words) else b
+        dur = max(1, int(round((nxt - a) * 100)))
+        parts.append(f"{{\\k{dur}}}{w}")
+    body = " ".join(parts)
+    start = max(scene_start, words[0][0])
+    end = min(scene_end, max(words[-1][1], start + 0.4))
+    return start, end, body
+
+
 def ass_time(x):
     h = int(x // 3600); m = int(x % 3600 // 60); s = x % 60
     return f"{h}:{m:02d}:{s:05.2f}"
@@ -795,6 +894,8 @@ def main():
     ap.add_argument("--total", type=float, default=None,
                     help="مدة الفيديو بالثواني (بيطوّل بس)")
     ap.add_argument("--source", default=None, help="فيديو تاخد منه المدة")
+    ap.add_argument("--karaoke", action="store_true",
+                    help="ترجمة كلمة بكلمة (\k) بتوقيتات edge-tts")
     ap.add_argument("--format", default=None, choices=list(FORMATS),
                     help="مقاس الفيديو: 9:16 (افتراضي) أو 4:5 أو 1:1 أو 16:9")
     ap.add_argument("--theme", default=None,
@@ -838,6 +939,10 @@ def main():
         if not lp.exists():
             raise BadScript(f"الثيم: مفيش صورة شعار على المسار {lp}")
         theme["logo"] = str(lp)
+    karaoke_on = bool(a.karaoke or theme.get("karaoke"))
+    if karaoke_on and (a.silent or a.audio_dir):
+        print("   تنبيه: الكاريوكي محتاج توقيتات edge-tts، فمش هيشتغل من غير --tts")
+        karaoke_on = False
     music = resolve_music(a)
 
     out = Path(a.output).expanduser().resolve()
@@ -863,14 +968,33 @@ def main():
     try:
         print(f"1/4 صوت {len(scenes)} مشهد")
         wavs, aud = [], []
+        scene_words = {}
         for i, sc in enumerate(scenes, 1):
             w = work / f"s{i:02d}.wav"
             if a.audio_dir:
                 trim_silence(Path(a.audio_dir).expanduser() / f"s{i:02d}.wav", w)
             elif a.tts and not a.silent:
                 raw = work / f"s{i:02d}.raw.wav"
-                synth(sc["text"], raw, a.voice, a.rate)
+                synth(sc["text"], raw, a.voice, a.rate, want_words=karaoke_on)
                 trim_silence(raw, w)
+                if karaoke_on:
+                    jf = raw.with_suffix(".words.jsonl")
+                    ws = []
+                    if jf.exists():
+                        for ln in jf.read_text(encoding="utf-8").splitlines():
+                            try:
+                                d = json.loads(ln)
+                                ws.append((float(d["t"]), float(d["t"]) + float(d["d"]),
+                                           str(d["w"])))
+                            except (ValueError, KeyError):
+                                continue
+                        jf.unlink(missing_ok=True)
+                    if ws:
+                        off = speech_offset(raw)
+                        scene_words[i - 1] = [(max(0.0, t0 - off), max(0.0, t1 - off), t)
+                                              for t0, t1, t in ws]
+                    else:
+                        print(f"   مشهد {i:02d}: مفيش توقيتات كلمات، الترجمة عادية")
             else:
                 secs = max(1.5, len(sc["text"].split()) / 2.6 + 0.6)
                 sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
@@ -968,13 +1092,28 @@ def main():
              f"{int(theme['sub_size'])},{theme['sub_color']},&H00FFFFFF,&H00000000,"
              f"&H80000000,0,0,0,0,100,100,0,0,1,{int(theme['sub_outline'])},0,2,"
              f"80,80,{int(theme['sub_margin_v'])},1"),
+            (f"Style: Karaoke,{theme.get('sub_font') or SUB_FAMILY},"
+             f"{int(theme['sub_size'])},{ass_color(theme['accent'])},"
+             f"{theme['sub_color']},&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,"
+             f"{int(theme['sub_outline'])},0,2,80,80,{int(theme['sub_margin_v'])},1"),
             "", "[Events]",
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
         ]
         for i, sc in enumerate(scenes):
             # الترجمة تفضل لحد آخر المشهد (بما فيه الوقفة) عشان الشاشة ما تفضلش فاضية
-            ass.append(f"Dialogue: 0,{ass_time(starts[i])},"
-                       f"{ass_time(starts[i] + scene_dur[i])},Default,,0,0,0,,{sc['text']}")
+            line = None
+            if karaoke_on and scene_words.get(i):
+                line = karaoke_line(
+                    [(a0 + starts[i], b0 + starts[i], w0)
+                     for a0, b0, w0 in scene_words[i]],
+                    starts[i], starts[i] + scene_dur[i],
+                    theme["accent"], theme["sub_color"])
+            if line:
+                a0, b0, body = line
+                ass.append(f"Dialogue: 0,{ass_time(a0)},{ass_time(b0)},Karaoke,,0,0,0,,{body}")
+            else:
+                ass.append(f"Dialogue: 0,{ass_time(starts[i])},"
+                           f"{ass_time(starts[i] + scene_dur[i])},Default,,0,0,0,,{sc['text']}")
         (work / "subs.ass").write_text("\n".join(ass), encoding="utf-8")
 
         if SUB_FAMILY == "sans-serif":
@@ -985,7 +1124,10 @@ def main():
                   "مش هيظهروا. حدّد خطك بـ CONTENTKIT_FONT=/path/to/font.ttf")
         print(f"   الثيم: {theme['name']} · خط الترجمة: {theme.get('sub_font') or SUB_FAMILY}")
         print("4/4 تصدير")
-        loud = "loudnorm=I=-16:TP=-1.5:LRA=11"
+        # loudnorm على صوت فاضي (صمت) بيطلع NaN وساعتها AAC بيفشل،
+        # فبنستخدمه بس لما يكون فيه صوت فعلاً (كلام أو موسيقى).
+        loud = ("loudnorm=I=-16:TP=-1.5:LRA=11"
+                if (a.tts or a.audio_dir or music) else "volume=1.0")
         logo_args, vpre = [], "[0:v]"
         if theme.get("logo"):
             lw = max(24, int(W * float(theme["logo_size"])))
