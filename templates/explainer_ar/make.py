@@ -830,6 +830,9 @@ def main():
                        f"{ass_time(starts[i] + scene_dur[i])},Default,,0,0,0,,{sc['text']}")
         (work / "subs.ass").write_text("\n".join(ass), encoding="utf-8")
 
+        if SUB_FAMILY == "sans-serif":
+            print("   تنبيه: مفيش خط عربي معروف على الجهاز، libass هيختار بديل. "
+                  "نزّل Noto Naskh Arabic لو الكابشن طالع بشكل غريب.")
         if not FONT:
             print("   تنبيه: مفيش خط للعناصر المتحركة على الجهاز، فالرقم والسهم "
                   "مش هيظهروا. حدّد خطك بـ CONTENTKIT_FONT=/path/to/font.ttf")
