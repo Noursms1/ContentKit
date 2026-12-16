@@ -80,6 +80,12 @@ IMG_W, IMG_H = 576, 1024   # بتتغير مع المقاس
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 DEFAULT_VOICE = "ar-EG-ShakirNeural"
+# أدوات المستودع (التشكيل)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "tools"))
+try:
+    import tashkeel
+except ImportError:            # لو المستودع اتنقل من غير tools/
+    tashkeel = None
 SUB_FAMILY = "sans-serif"     # بتتحدد من خطوط الجهاز في main()
 # ===== الثيمات =====
 # كل حاجة بتبان في الكادر بتيجي من هنا: الألوان، الخط، الشعار، وحجم ومكان الترجمة.
@@ -101,10 +107,14 @@ DEFAULT_THEME = {
     "logo_size": 0.12,          # نسبة من عرض الفيديو
     "logo_margin": 48,
     "logo_corner": "tr",        # tr / tl / br / bl
+    "number": False,            # رقم المشهد على الكادر (مطفي افتراضيًا)
+    "counter": False,           # العدّاد 01 / 06 (مطفي افتراضيًا)
 }
 
 THEMES = {
     "night": {},
+    # المثال ده بيعرض الرقم والعدّاد، عشان يبان الشكل الكامل
+    "matrix_example": {"number": True, "counter": True},
     "paper": {
         "name": "paper",
         "accent": "0xB33A2B",       # طوبي
@@ -313,43 +323,50 @@ def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
     accent, accent2, txt = T["accent"], T["accent2"], T["text"]
     ax0, ax1 = W - 140, 140          # السهم: من 940 لـ140
     f = _grow(0, max(8, round(H * 0.008)), accent, min(0.8, secs), hold=True)
+    show_num = bool(T.get("number", False))
+    show_cnt = bool(T.get("counter", False))
     if font and number_style == "corner":
-        # رقم صغير في الركن، فوق شريط الترجمة، والعدّاد جنبه:
-        # الكادر كله فاضي للصورة، ومفيش رقم على وش حد.
-        f.append(f"drawtext=fontfile={font}:text='{idx:02d}':"
-                 f"fontsize={round(H * 0.054)}:"
-                 f"fontcolor={accent}:box=1:boxcolor=black@0.35:boxborderw=16:"
-                 f"x={round(W * 0.052)}:y={corner_y()}:alpha='min(1,t/0.35)'")
-        f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':"
-                 f"fontsize={round(H * 0.023)}:"
-                 f"fontcolor={txt}@0.9:box=1:boxcolor=black@0.35:boxborderw=10:"
-                 f"x={round(W * 0.198)}:y={corner_y() + round(H * 0.023)}:"
-                 f"alpha='min(1,t/0.5)'")
-    elif font:
-        # رقم المشهد: بيزحف من بره الشمال لحد النص
-        f.append(f"drawtext=fontfile={font}:text='{idx:02d}':"
-                 f"fontsize={round(H * 0.135)}:fontcolor={txt}:"
-                 f"x='if(lt(t,0.7),-tw+(w/2+tw)*t/0.7,(w-tw)/2)':"
-                 f"y=(h-text_h)/2-{round(H * 0.0625)}:"
-                 f"alpha='min(1,t/0.45)'")
-        # العدّاد: بيظهر بعد 0.6 ثانية
-        f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':"
-                 f"fontsize={round(H * 0.028)}:"
-                 f"fontcolor={accent}:x=(w-text_w)/2:y=(h-text_h)/2+{round(H * 0.0625)}:"
-                 f"alpha='if(lt(t,0.6),0,min(1,(t-0.6)/0.4))'")
-        # السهم: بيتحرك يمين->شمال في 1.4 ثانية
-        f.append(f"drawtext=fontfile={font}:text='\u2190':"
-                 f"fontsize={round(H * 0.078)}:fontcolor={accent}:"
-                 f"x='{ax0}-({ax0 - ax1})*min(1,t/1.4)':y=h*0.66:alpha='min(1,t/0.4)'")
+        # رقم صغير في الركن فوق شريط الترجمة، والعدّاد جنبه (لو الثيم شغّالهم)
+        x_num = round(W * 0.052)
+        if show_num:
+            f.append(f"drawtext=fontfile={font}:text='{idx:02d}':"
+                     f"fontsize={round(H * 0.054)}:"
+                     f"fontcolor={accent}:box=1:boxcolor=black@0.35:boxborderw=16:"
+                     f"x={x_num}:y={corner_y()}:alpha='min(1,t/0.35)'")
+        if show_cnt:
+            f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':"
+                     f"fontsize={round(H * 0.023)}:"
+                     f"fontcolor={txt}@0.9:box=1:boxcolor=black@0.35:boxborderw=10:"
+                     f"x={x_num + round(W * 0.146)}:y={corner_y() + round(H * 0.023)}:"
+                     f"alpha='min(1,t/0.5)'")
+    elif font and (show_num or show_cnt):
+        if show_num:
+            # رقم المشهد: بيزحف من بره الشمال لحد النص
+            f.append(f"drawtext=fontfile={font}:text='{idx:02d}':"
+                     f"fontsize={round(H * 0.135)}:fontcolor={txt}:"
+                     f"x='if(lt(t,0.7),-tw+(w/2+tw)*t/0.7,(w-tw)/2)':"
+                     f"y=(h-text_h)/2-{round(H * 0.0625)}:"
+                     f"alpha='min(1,t/0.45)'")
+        if show_cnt:
+            f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':"
+                     f"fontsize={round(H * 0.028)}:"
+                     f"fontcolor={accent}:x=(w-text_w)/2:"
+                     f"y=(h-text_h)/2+{round(H * 0.0625)}:"
+                     f"alpha='if(lt(t,0.6),0,min(1,(t-0.6)/0.4))'")
+        if show_num:
+            # السهم: بيتحرك يمين->شمال في 1.4 ثانية
+            f.append(f"drawtext=fontfile={font}:text='\u2190':"
+                     f"fontsize={round(H * 0.078)}:fontcolor={accent}:"
+                     f"x='{ax0}-({ax0 - ax1})*min(1,t/1.4)':y=h*0.66:alpha='min(1,t/0.4)'")
     # خط تحت السهم بيتحرك معاه (نفس المعادلة، خطوة خطوة)
     anim = min(1.4, secs)
-    steps = 16 if number_style != "corner" else 0
+    steps = 16 if (number_style != "corner" and show_num) else 0
     for k in range(steps):
         x = int(ax0 - (ax0 - ax1) * (k + 1) / steps)
         t0, t1 = anim * k / steps, anim * (k + 1) / steps
         f.append(f"drawbox=x={x}:y={int(H * 0.66) + round(H * 0.088)}:w=200:h=8:"
                  f"color={txt}@0.8:t=fill:enable='between(t,{t0:.3f},{t1:.3f})'")
-    if number_style != "corner":
+    if number_style != "corner" and show_num:
         f.append(f"drawbox=x={ax1}:y={int(H * 0.66) + round(H * 0.088)}:w=200:h=8:"
                  f"color={txt}@0.8:t=fill:enable='gte(t,{anim:.3f})'")
     # شريط التقدم: بيتملي على طول المشهد
@@ -1068,6 +1085,14 @@ def main():
                     help="يتحقق من السكريبت ويطبع ملخص، من غير رندر")
     ap.add_argument("--schema", action="store_true",
                     help="يطبع مخطط السكريبت JSON وينتهي")
+    ap.add_argument("--lexicon", default=None,
+                    help="ملف قاموس تشكيل JSON (افتراضيًا tashkeel.json جنب السكريبت)")
+    ap.add_argument("--tashkeel-report", action="store_true",
+                    help="يطبع تغطية التشكيل وينتهي، من غير رندر")
+    ap.add_argument("--numbers", action="store_true",
+                    help="يشغّل رقم المشهد على الكادر (مطفي افتراضيًا)")
+    ap.add_argument("--counter", action="store_true",
+                    help="يشغّل العدّاد 01 / 06 (مطفي افتراضيًا)")
     ap.add_argument("--karaoke", action="store_true",
                     help="ترجمة كلمة بكلمة (\k) بتوقيتات edge-tts")
     ap.add_argument("--format", default=None, choices=list(FORMATS),
@@ -1106,6 +1131,10 @@ def main():
         raise BadScript("--music-volume لازم يكون بين ٠ و٢ (٠.٢٢ يعني ٢٢٪ من صوت الكلام).")
     check_audio_dir(a, len(scenes))
     theme = load_theme(a, data)
+    if a.numbers:
+        theme["number"] = True
+    if a.counter:
+        theme["counter"] = True
     theme["sub_size"] = max(18, round(float(theme["sub_size"]) * H / 1920))
     theme["sub_margin_v"] = max(10, round(float(theme["sub_margin_v"]) * H / 1920))
     print(f"   مقاس: {fmt} ({W}×{H}) · ثيم: {theme['name']}")
@@ -1120,6 +1149,28 @@ def main():
     if karaoke_on and a.silent:
         print("   تنبيه: الكاريوكي محتاج صوت وتوقيتات كلمات، فمش هيشتغل مع --silent")
         karaoke_on = False
+    lexicon, lex_from = {}, None
+    if tashkeel:
+        lex_path = a.lexicon or (SCRIPT_DIR / "tashkeel.json")
+        if a.lexicon and not Path(a.lexicon).expanduser().exists():
+            raise BadScript(f"مفيش ملف قاموس على المسار {a.lexicon}")
+        if Path(lex_path).exists():
+            try:
+                lexicon = tashkeel.load_lexicon(Path(lex_path).expanduser())
+            except SystemExit as e:
+                raise BadScript(str(e))
+            lex_from = str(lex_path)
+
+    if a.tashkeel_report:
+        print(f"تقرير التشكيل{f' (القاموس: {lex_from})' if lex_from else ''}:")
+        for i, sc in enumerate(scenes, 1):
+            cov = tashkeel.coverage(str(sc.get("text", "")))
+            print(f"   مشهد {i}: {cov['percent']:.0f}% "
+                  f"({cov['vocalised']}/{cov['total']})")
+        print(tashkeel.report("\n".join(str(sc.get("text", "")) for sc in scenes),
+                              lexicon))
+        return
+
     if a.validate_only:
         errs = schema_check(data)
         if errs:
@@ -1164,6 +1215,7 @@ def main():
         print(f"1/4 صوت {len(scenes)} مشهد")
         wavs, aud = [], []
         scene_words = {}
+        lex_hits = [0]
         for i, sc in enumerate(scenes, 1):
             w = work / f"s{i:02d}.wav"
             if a.audio_dir:
@@ -1187,7 +1239,11 @@ def main():
                                               for t0, t1, t in ws]
             elif a.tts and not a.silent:
                 raw = work / f"s{i:02d}.raw.wav"
-                synth(sc["text"], raw, a.voice, a.rate, want_words=karaoke_on)
+                tts_text, n_lex = (tashkeel.apply_lexicon(sc["text"], lexicon)
+                                   if tashkeel else (sc["text"], 0))
+                if n_lex:
+                    lex_hits[0] += n_lex
+                synth(tts_text, raw, a.voice, a.rate, want_words=karaoke_on)
                 trim_silence(raw, w)
                 if karaoke_on:
                     jf = raw.with_suffix(".words.jsonl")
@@ -1240,6 +1296,8 @@ def main():
         if srt_out:
             write_srt(srt_out, scenes, starts, scene_dur)
 
+        if lex_from and lex_hits[0]:
+            print(f"   قاموس التشكيل: {lex_hits[0]} كلمة اتبدلت من {Path(lex_from).name}")
         print(f"2/4 مشاهد متحركة ({len(scenes)})")
         mask_png = work / "mask.png"
         if any(sc.get("motion") == "parallax" for sc in scenes):
