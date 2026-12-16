@@ -30,7 +30,7 @@ fi
 # --karaoke من غير --tts: تنبيه ورندر عادي
 printf '{"scenes":[{"text":"مشهد."}]}' > "$D/s.json"
 if $RUN "$D/s.json" "$D/out.mp4" --silent --no-music --karaoke >"$D/log" 2>&1; then
-  grep -q "الكاريوكي محتاج توقيتات" "$D/log" && pass "تنبيه الكاريوكي مع --silent" ||
+  grep -q "الكاريوكي محتاج صوت" "$D/log" && pass "تنبيه الكاريوكي مع --silent" ||
     fail "تنبيه الكاريوكي" "مفيش تنبيه"
   [ -s "$D/out.mp4" ] && pass "رندر عادي بعد التنبيه" || fail "رندر" "مفيش فيديو"
 else
