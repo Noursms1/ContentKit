@@ -71,6 +71,88 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 DEFAULT_VOICE = "ar-EG-ShakirNeural"
 SUB_FAMILY = "sans-serif"     # بتتحدد من خطوط الجهاز في main()
+# ===== الثيمات =====
+# كل حاجة بتبان في الكادر بتيجي من هنا: الألوان، الخط، الشعار، وحجم ومكان الترجمة.
+DEFAULT_THEME = {
+    "name": "night",
+    "accent": "0xF0B43C",       # الرقم والسهم والشريط العلوي
+    "accent2": "0x4ECDC4",      # شريط التقدم
+    "text": "0xFFFFFF",         # لون الرقم الكبير والخط تحت السهم
+    "bg0": [10, 28, 44],        # بداية التدرج (كحلي غامق)
+    "bg1": [24, 92, 112],       # نهاية التدرج (تركواز)
+    "gap": "0x0A1C2C",          # الفاصل بين المشاهد
+    "font": None,               # مسار خط العناصر (None = خط النظام)
+    "sub_font": None,           # عيلة خط الترجمة (None = خط عربي من الجهاز)
+    "sub_size": 84,
+    "sub_margin_v": 230,
+    "sub_color": "&H00FFFFFF",
+    "sub_outline": 4,
+    "logo": None,               # مسار صورة الشعار
+    "logo_size": 0.12,          # نسبة من عرض الفيديو
+    "logo_margin": 48,
+    "logo_corner": "tr",        # tr / tl / br / bl
+}
+
+THEMES = {
+    "night": {},
+    "paper": {
+        "name": "paper",
+        "accent": "0xB33A2B",       # طوبي
+        "accent2": "0x2E7D5B",      # أخضر
+        "text": "0x1B2430",
+        "bg0": [246, 240, 228],
+        "bg1": [214, 226, 222],
+        "gap": "0xF6F0E4",
+        "sub_color": "&H00101820",
+        "sub_outline": 3,
+    },
+}
+
+
+def load_theme(a, data):
+    """ثيم بالاسم، أو بمسار ملف JSON، أو كائن جوّه السكريبت. بيرجع ثيم كامل."""
+    t = dict(DEFAULT_THEME)
+    picked = data.get("theme") if isinstance(data.get("theme"), (str, dict)) else None
+    src = a.theme or picked
+    if isinstance(src, dict):
+        extra = src
+    elif isinstance(src, str):
+        name = src.strip()
+        if name in THEMES:
+            extra = THEMES[name]
+        else:
+            f = Path(name).expanduser()
+            if not f.is_absolute():
+                f = SCRIPT_DIR / f
+            if not f.exists():
+                raise BadScript(f"مفيش ثيم بالاسم ده ولا ملف على المسار {f}.\n"
+                                f"   المتاح جاهز: {', '.join(THEMES)}")
+            try:
+                extra = json.loads(f.read_text(encoding="utf-8-sig"))
+            except json.JSONDecodeError as e:
+                raise BadScript(f"ملف الثيم مش JSON سليم: {f}\n"
+                                f"   السطر {e.lineno}، العمود {e.colno}: {e.msg}")
+            if not isinstance(extra, dict):
+                raise BadScript(f"ملف الثيم لازم يكون كائن JSON: {f}")
+    else:
+        extra = {}
+    t.update({k: v for k, v in extra.items() if v is not None})
+    for key in ("bg0", "bg1"):
+        v = t[key]
+        if not (isinstance(v, list) and len(v) == 3):
+            raise BadScript(f"الثيم: \"{key}\" لازم تكون ٣ أرقام RGB، زي [10, 28, 44]")
+        t[key] = [int(x) for x in v]
+    if t["logo_corner"] not in ("tr", "tl", "br", "bl"):
+        raise BadScript('الثيم: "logo_corner" لازم tr أو tl أو br أو bl')
+    if not (0.02 <= float(t["logo_size"]) <= 0.5):
+        raise BadScript('الثيم: "logo_size" نسبة بين ٠.٠٢ و٠.٥ من عرض الفيديو')
+    return t
+
+
+def hex_of(rgb):
+    return "0x%02X%02X%02X" % tuple(rgb)
+
+
 CORNER_Y = 1230        # مكان الرقم الصغير: فوق شريط الترجمة (الترجمة بتبدأ ~1440)
 
 
@@ -152,51 +234,56 @@ def synth(text, out_wav, voice, rate):
     mp3.unlink(missing_ok=True)
 
 
-def bg_gradient(path, seed):
+def bg_gradient(path, seed, theme=None):
     """خلفية متدرجة ثابتة ومتكررة: نفس البذرة = نفس الخلفية بالبكسل.
 
     بدل فلتر gradients (اللي بيغيّر اتجاهه كل تشغيل)، بنحسب الصورة مرة واحدة
     بمعادلة geq: اتجاه التدرج بيتحدد من البذرة، فالسكريبت بيدي نفس الفيديو دايمًا.
     """
+    T = theme or DEFAULT_THEME
     k = (int(seed) * 2654435761) % 1000
     ax = k / 1000.0                       # وزن المحور الأفقي، والباقي للرأسي
     ay = 1.0 - ax
-    # c0 = 0x0A1C2C (10,28,44) و c1 = 0x185C70 (24,92,112)
+    c0, c1 = T["bg0"], T["bg1"]
     px = f"clip((X/{W})*{ax:.3f}+(Y/{H})*{ay:.3f},0,1)"
+    ex = ":".join(f"{ch}='{c0[i]}+{c1[i] - c0[i]}*{px}'" for i, ch in enumerate("rgb"))
     sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
         "-i", f"color=c=black:s={W}x{H}",
-        "-vf", f"format=rgb24,geq=r='10+14*{px}':g='28+64*{px}':b='44+68*{px}'",
+        "-vf", f"format=rgb24,geq={ex}",
         "-frames:v", "1", path])
     return path
 
 
 def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
-                number_style="center", mask=None, seed=0):
+                number_style="center", mask=None, seed=0, theme=None):
     """مشهد متحرك: خلفية متدرجة، شريط بيكبر، رقم المشهد بيدخل من الشمال،
     عدّاد بيظهر، سهم بيتحرك يمين->شمال، وشريط تقدم بيتملي."""
-    font = FONT if Path(FONT).exists() else ""
+    T = theme or DEFAULT_THEME
+    font = T.get("font") or FONT
+    font = font if font and Path(font).exists() else ""
+    accent, accent2, txt = T["accent"], T["accent2"], T["text"]
     ax0, ax1 = W - 140, 140          # السهم: من 940 لـ140
-    f = _grow(0, 16, "0xF0B43C", min(0.8, secs), hold=True)
+    f = _grow(0, 16, accent, min(0.8, secs), hold=True)
     if font and number_style == "corner":
         # رقم صغير في الركن، فوق شريط الترجمة، والعدّاد جنبه:
         # الكادر كله فاضي للصورة، ومفيش رقم على وش حد.
         f.append(f"drawtext=fontfile={font}:text='{idx:02d}':fontsize=104:"
-                 f"fontcolor=0xF0B43C:box=1:boxcolor=black@0.35:boxborderw=16:"
+                 f"fontcolor={accent}:box=1:boxcolor=black@0.35:boxborderw=16:"
                  f"x=56:y={CORNER_Y}:alpha='min(1,t/0.35)'")
         f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':fontsize=44:"
-                 f"fontcolor=white@0.9:box=1:boxcolor=black@0.35:boxborderw=10:"
+                 f"fontcolor={txt}@0.9:box=1:boxcolor=black@0.35:boxborderw=10:"
                  f"x=214:y={CORNER_Y + 44}:alpha='min(1,t/0.5)'")
     elif font:
         # رقم المشهد: بيزحف من بره الشمال لحد النص
-        f.append(f"drawtext=fontfile={font}:text='{idx:02d}':fontsize=260:fontcolor=white:"
+        f.append(f"drawtext=fontfile={font}:text='{idx:02d}':fontsize=260:fontcolor={txt}:"
                  f"x='if(lt(t,0.7),-tw+(w/2+tw)*t/0.7,(w-tw)/2)':y=(h-text_h)/2-120:"
                  f"alpha='min(1,t/0.45)'")
         # العدّاد: بيظهر بعد 0.6 ثانية
         f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':fontsize=54:"
-                 f"fontcolor=0xF0B43C:x=(w-text_w)/2:y=(h-text_h)/2+120:"
+                 f"fontcolor={accent}:x=(w-text_w)/2:y=(h-text_h)/2+120:"
                  f"alpha='if(lt(t,0.6),0,min(1,(t-0.6)/0.4))'")
         # السهم: بيتحرك يمين->شمال في 1.4 ثانية
-        f.append(f"drawtext=fontfile={font}:text='\u2190':fontsize=150:fontcolor=0xF0B43C:"
+        f.append(f"drawtext=fontfile={font}:text='\u2190':fontsize=150:fontcolor={accent}:"
                  f"x='{ax0}-({ax0 - ax1})*min(1,t/1.4)':y=h*0.66:alpha='min(1,t/0.4)'")
     # خط تحت السهم بيتحرك معاه (نفس المعادلة، خطوة خطوة)
     anim = min(1.4, secs)
@@ -205,12 +292,12 @@ def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
         x = int(ax0 - (ax0 - ax1) * (k + 1) / steps)
         t0, t1 = anim * k / steps, anim * (k + 1) / steps
         f.append(f"drawbox=x={x}:y={int(H * 0.66) + 170}:w=200:h=8:"
-                 f"color=0xFFFFFF@0.8:t=fill:enable='between(t,{t0:.3f},{t1:.3f})'")
+                 f"color={txt}@0.8:t=fill:enable='between(t,{t0:.3f},{t1:.3f})'")
     if number_style != "corner":
         f.append(f"drawbox=x={ax1}:y={int(H * 0.66) + 170}:w=200:h=8:"
-                 f"color=0xFFFFFF@0.8:t=fill:enable='gte(t,{anim:.3f})'")
+                 f"color={txt}@0.8:t=fill:enable='gte(t,{anim:.3f})'")
     # شريط التقدم: بيتملي على طول المشهد
-    f += _grow(H - 10, 10, "0x4ECDC4", max(secs, 0.1), steps=40)
+    f += _grow(H - 10, 10, accent2, max(secs, 0.1), steps=40)
     if image:
         frames = max(2, int(round(secs * 25)))
         NF = frames
@@ -263,7 +350,7 @@ def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
                 "-vf", vf, "-t", f"{secs:.3f}", "-r", "25", "-c:v", "libx264",
                 "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", path])
         return path
-    bg = bg_gradient(path.with_suffix(".bg.png"), seed)
+    bg = bg_gradient(path.with_suffix(".bg.png"), seed, T)
     sh(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(bg),
         "-vf", ",".join(f), "-t", f"{secs:.3f}", "-r", "25", "-c:v", "libx264",
         "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", path])
@@ -688,6 +775,9 @@ def main():
     ap.add_argument("--total", type=float, default=None,
                     help="مدة الفيديو بالثواني (بيطوّل بس)")
     ap.add_argument("--source", default=None, help="فيديو تاخد منه المدة")
+    ap.add_argument("--theme", default=None,
+                    help="ثيم بالاسم (night, paper) أو مسار ملف JSON، أو سايبه فاضي "
+                         "لو الثيم جوّه السكريبت")
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
 
@@ -711,6 +801,14 @@ def main():
     if a.music_volume < 0 or a.music_volume > 2:
         raise BadScript("--music-volume لازم يكون بين ٠ و٢ (٠.٢٢ يعني ٢٢٪ من صوت الكلام).")
     check_audio_dir(a, len(scenes))
+    theme = load_theme(a, data)
+    if theme.get("logo"):
+        lp = Path(str(theme["logo"])).expanduser()
+        if not lp.is_absolute():
+            lp = SCRIPT_DIR / lp
+        if not lp.exists():
+            raise BadScript(f"الثيم: مفيش صورة شعار على المسار {lp}")
+        theme["logo"] = str(lp)
     music = resolve_music(a)
 
     out = Path(a.output).expanduser().resolve()
@@ -789,11 +887,12 @@ def main():
                             image=images[i - 1], motion=scenes[i - 1].get("motion", i - 1),
                             crop_top=float(scenes[i - 1].get("crop_top", a.crop_top) or 0),
                             number_style=scenes[i - 1].get("number_style", a.number_style),
-                            mask=mask_png, seed=(a.image_seed or 1000) + i)
+                            mask=mask_png, seed=(a.image_seed or 1000) + i,
+                            theme=theme)
                 for i in range(1, len(scenes) + 1)]
         gap_seg = work / "gap.mp4"
         sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
-            f"color=c=0x0A1C2C:s={W}x{H}:d={a.gap}", "-r", "25", "-c:v", "libx264",
+            f"color=c={theme['gap']}:s={W}x{H}:d={a.gap}", "-r", "25", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", gap_seg])
         timeline = []
         for i, seg in enumerate(segs):
@@ -836,8 +935,10 @@ def main():
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
             "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
             "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-            f"Style: Default,{SUB_FAMILY},84,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,"
-            "0,0,0,0,100,100,0,0,1,4,0,2,80,80,230,1",
+            (f"Style: Default,{theme.get('sub_font') or SUB_FAMILY},"
+             f"{int(theme['sub_size'])},{theme['sub_color']},&H00FFFFFF,&H00000000,"
+             f"&H80000000,0,0,0,0,100,100,0,0,1,{int(theme['sub_outline'])},0,2,"
+             f"80,80,{int(theme['sub_margin_v'])},1"),
             "", "[Events]",
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
         ]
@@ -853,9 +954,20 @@ def main():
         if not FONT:
             print("   تنبيه: مفيش خط للعناصر المتحركة على الجهاز، فالرقم والسهم "
                   "مش هيظهروا. حدّد خطك بـ CONTENTKIT_FONT=/path/to/font.ttf")
-        print(f"   خط الترجمة: {SUB_FAMILY}")
+        print(f"   الثيم: {theme['name']} · خط الترجمة: {theme.get('sub_font') or SUB_FAMILY}")
         print("4/4 تصدير")
         loud = "loudnorm=I=-16:TP=-1.5:LRA=11"
+        logo_args, vpre = [], "[0:v]"
+        if theme.get("logo"):
+            lw = max(24, int(W * float(theme["logo_size"])))
+            m = int(theme["logo_margin"])
+            pos = {"tr": f"W-w-{m}:{m}", "tl": f"{m}:{m}",
+                   "br": f"W-w-{m}:H-h-{m}", "bl": f"{m}:H-h-{m}"}[theme["logo_corner"]]
+            logo_args = ["-i", theme["logo"]]
+            li = 3 if music else 2       # ترتيب المدخلات: فيديو، صوت، (موسيقى)، شعار
+            vpre = (f"[{li}:v]scale={lw}:-1[lg];"
+                    f"[0:v][lg]overlay={pos}[vb];[vb]")
+            print(f"   شعار: {Path(theme['logo']).name} ({lw}px، {theme['logo_corner']})")
         if music:
             # الموسيقى بتتنخفض لوحدها وقت الكلام عن طريق sidechain compression:
             # الصوت هو الـsidechain، فكل ما الكلام يبان الموسيقى تنزل وترجع في الفراغات.
@@ -872,12 +984,20 @@ def main():
             fc = (f"[1:a][2:a]amix=inputs=2:normalize=0:duration=longest,"
                   f"alimiter=limit=0.95,{loud}[a]")
             sh(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", voice, "-i", ducked,
-                "-filter_complex", f"[0:v]subtitles=subs.ass[v];{fc}",
+                *logo_args,
+                "-filter_complex", f"{vpre}subtitles=subs.ass[v];{fc}",
                 "-map", "[v]", "-map", "[a]",
                 "-c:v", "libx264", "-preset", a.encode_preset, "-crf", "20",
                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
                 "-shortest", "-movflags", "+faststart", out], cwd=work)
             print(f"   موسيقى: {music.name} بمستوى {a.music_volume:.2f} مع ducking")
+        elif theme.get("logo"):
+            sh(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", voice, *logo_args,
+                "-filter_complex", f"{vpre}subtitles=subs.ass[v];[1:a]{loud}[a]",
+                "-map", "[v]", "-map", "[a]",
+                "-c:v", "libx264", "-preset", a.encode_preset, "-crf", "20",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
+                "-shortest", "-movflags", "+faststart", out], cwd=work)
         else:
             sh(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", voice,
                 "-vf", "subtitles=subs.ass",
