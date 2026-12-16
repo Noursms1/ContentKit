@@ -94,6 +94,7 @@ cd templates/explainer_ar
 | `--audio-dir DIR` | `s01.wav`, `s02.wav` … بدل التوليد |
 | `--silent` | من غير صوت (مابيتجمعش مع `--tts` أو `--audio-dir`) |
 | `--karaoke` | ترجمة كلمة بكلمة (`\k`) بتوقيتات edge-tts |
+| `--auto-edit` | مونتاج تلقائي: الفاصل من وقفة الكلام، والانتقال بيتغير لكل قطع |
 | `--from-text FILE` | ملف نص بدل JSON |
 | `--validate-only` | فحص السكريبت وملخص، من غير رندر |
 | `--numbers` / `--counter` | يشغّل رقم المشهد / العدّاد (مطفيين افتراضيًا) |

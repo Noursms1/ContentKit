@@ -307,7 +307,8 @@ def bg_gradient(path, seed, theme=None):
 
 
 def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
-                number_style="center", mask=None, seed=0, theme=None):
+                number_style="center", mask=None, seed=0, theme=None,
+                fade_in=0.35, fade_out=0.35):
     """مشهد متحرك: خلفية متدرجة، شريط بيكبر، رقم المشهد بيدخل من الشمال،
     عدّاد بيظهر، سهم بيتحرك يمين->شمال، وشريط تقدم بيتملي."""
     T = theme or DEFAULT_THEME
@@ -400,8 +401,10 @@ def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
         pre += (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,"
                 f"crop={W * 2}:{H * 2}")
         # انتقال ناعم بين المشاهد
-        f = list(f) + [f"fade=t=in:st=0:d=0.35",
-                       f"fade=t=out:st={max(secs - 0.35, 0.1):.2f}:d=0.35"]
+        fi = max(0.0, min(fade_in, secs / 3))
+        fo = max(0.0, min(fade_out, secs / 3))
+        f = list(f) + [f"fade=t=in:st=0:d={fi:.2f}",
+                       f"fade=t=out:st={max(secs - fo, 0.0):.2f}:d={fo:.2f}"]
         if preset == "parallax":
             # طبقتين: الخلفية بتتحرك ببطء، والموضوع (مقنّع بقناع دائري ناعم)
             # بيتحرك أسرع منه + تنفّس خفيف، فالحركة تبان حركة الشخص مش زوم صورة.
@@ -722,6 +725,32 @@ def srt_words(path):
             continue
         words.append((t2s(a.strip()), t2s(b.strip()), text))
     return words
+
+
+def tail_pause(raw_wav, keep_tail=0.12):
+    """طول السكوت بعد آخر كلمة في المقطع الأصلي (قبل القص).
+
+    بناخد آخر سكوت في الملف: لو بيمتد لآخره يبقى ده وقفة بعد الكلام.
+    trim_silence بيسيب keep_tail في آخر المقطع، فبنطرحه عشان الفاصل النهائي
+    يبقى قريب من إيقاع التسجيل الأصلي.
+    """
+    try:
+        total = dur(raw_wav)
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(raw_wav), "-af",
+                              "silencedetect=noise=-40dB:d=0.05", "-f", "null", "-"],
+                             capture_output=True, text=True).stderr
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0.0
+    last = None
+    for line in out.splitlines():
+        if "silence_start:" in line:
+            try:
+                last = float(line.split("silence_start:")[1].split("|")[0].strip())
+            except (IndexError, ValueError):
+                continue
+    if last is None:
+        return 0.0
+    return max(0.0, total - last - keep_tail)
 
 
 def speech_offset(raw_wav):
@@ -1085,6 +1114,8 @@ def main():
                     help="يتحقق من السكريبت ويطبع ملخص، من غير رندر")
     ap.add_argument("--schema", action="store_true",
                     help="يطبع مخطط السكريبت JSON وينتهي")
+    ap.add_argument("--auto-edit", action="store_true",
+                    help="مونتاج تلقائي: الفاصل والانتقال بيتحددوا من وقفات الكلام")
     ap.add_argument("--lexicon", default=None,
                     help="ملف قاموس تشكيل JSON (افتراضيًا tashkeel.json جنب السكريبت)")
     ap.add_argument("--tashkeel-report", action="store_true",
@@ -1216,6 +1247,8 @@ def main():
         wavs, aud = [], []
         scene_words = {}
         lex_hits = [0]
+        pauses = []
+        auto_edit = bool(a.auto_edit)
         for i, sc in enumerate(scenes, 1):
             w = work / f"s{i:02d}.wav"
             if a.audio_dir:
@@ -1269,8 +1302,22 @@ def main():
                     f"anullsrc=r=48000:cl=mono:d={secs:.2f}", w])
             wavs.append(w)
             aud.append(dur(w))
+            # وقفة بعد الكلام: من الملف الأصلي (قبل قص الصمت)
+            if auto_edit:
+                src_raw = raw if (a.tts and not a.silent) else (
+                    Path(a.audio_dir).expanduser() / f"s{i:02d}.wav" if a.audio_dir else None)
+                if src_raw and Path(src_raw).exists():
+                    pauses.append(tail_pause(Path(src_raw)))
 
-        natural = sum(aud) + a.gap * (len(aud) - 1)
+        gaps = [a.gap] * max(0, len(aud) - 1)
+        if auto_edit and pauses:
+            gaps = []
+            for i in range(len(aud) - 1):
+                p_raw = pauses[i] if i < len(pauses) else a.gap
+                gaps.append(round(min(max(p_raw, 0.12), 0.9), 2))
+            print("   مونتاج تلقائي — الوقفات المقاسة: "
+                  + "، ".join(f"{g:.2f}s" for g in gaps))
+        natural = sum(aud) + sum(gaps)
         target = a.total
         if target is None and a.source:
             target = dur(a.source)
@@ -1290,7 +1337,7 @@ def main():
         t = 0.0
         for i, d in enumerate(scene_dur):
             starts.append(t)
-            t += d + (a.gap if i < len(scene_dur) - 1 else 0)
+            t += d + (gaps[i] if i < len(gaps) else 0)
         total_len = t
 
         if srt_out:
@@ -1306,6 +1353,19 @@ def main():
                         "/(2*%d*%d))'" % (W // 2, W // 2, int(H * 0.46), int(H * 0.46),
                                           int(W * 0.36), int(W * 0.36))),
                 "-frames:v", "1", str(mask_png)])
+        def fade_for(gap):
+            """انتقال أقصر مع الوقفة القصيرة، وأطول مع الوقفة الطويلة."""
+            if gap <= 0.25:
+                return 0.12, 0.12
+            if gap <= 0.55:
+                return 0.25, 0.25
+            return 0.45, 0.45
+
+        if auto_edit:
+            fades = [fade_for(g)[0] for g in gaps]
+            print("   انتقالات تلقائية: " + "، ".join(f"{f:.2f}s" for f in fades)
+                  + " · بداية من الأسود 0.40s · نهاية لأسود 0.60s")
+
         def one(i):
             return scene_video(work / f"seg{i:02d}.mp4", i, len(scenes), scene_dur[i - 1],
                                image=images[i - 1],
@@ -1313,7 +1373,14 @@ def main():
                                crop_top=float(scenes[i - 1].get("crop_top", a.crop_top) or 0),
                                number_style=scenes[i - 1].get("number_style", a.number_style),
                                mask=mask_png, seed=(a.image_seed or 1000) + i,
-                               theme=theme)
+                               theme=theme,
+                               fade_in=((0.40 if i == 1 else
+                                         fade_for(gaps[i - 2])[0])
+                                        if auto_edit else 0.35),
+                               fade_out=(0.60 if i == len(scenes) else
+                                         fade_for(gaps[i - 1] if i - 1 < len(gaps)
+                                                  else a.gap)[1])
+                               if auto_edit else 0.35)
 
         jobs = max(1, min(int(a.jobs), len(scenes)))
         if jobs > 1:
