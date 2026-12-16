@@ -10,7 +10,8 @@ RUN=./templates/explainer_ar/run.sh
 PORT=8731
 
 printf '{"scenes":[{"text":"مشهد بصورة مولّدة.","shot":"medium","scene":"a wooden workbench"}]}' > "$D/s.json"
-ffmpeg -v error -y -f lavfi -i "color=c=0x336699:s=576x1024" -frames:v 1 "$D/fake.png"
+# صورة فيها ضوضاء عشان تبقى أكبر من حد الـ8000 بايت اللي is_image بيتطلبه
+ffmpeg -v error -y -f lavfi -i "color=c=0x336699:s=576x1024,noise=alls=60:allf=t" -frames:v 1 "$D/fake.png"
 
 python3 "$ROOT/tests/mock_images.py" "$PORT" "$D/fake.png" &
 MOCK=$!
@@ -22,7 +23,7 @@ CONTENTKIT_IMAGE_MODEL="test-model" \
   $RUN "$D/s.json" "$D/o.mp4" --silent --no-music --total 3 --images-only \
        --image-provider openai --image-cache "$D/cache" >"$D/l1" 2>&1
 if [ -f "$D/cache/manifest.json" ]; then
-  N=$(grep -c '"file"' "$D/cache/manifest.json" || true)
+  N=$(grep -c '"file": "' "$D/cache/manifest.json" || true)
   [ "${N:-0}" -ge 1 ] && pass "مزوّد openai رجّع صورة واتخزنت" ||
     fail "مزوّد openai" "مفيش صورة في المانيفست"
   grep -q "openai" "$D/l1" && pass "المزوّد مطبوع في اللوج" || fail "اللوج" "مفيش سطر مزوّد"
