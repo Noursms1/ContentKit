@@ -95,6 +95,7 @@ cd templates/explainer_ar
 | `--no-music` | فيديو من غير موسيقى |
 | `--srt PATH` | مسار ملف الترجمة (افتراضي: جنب الفيديو بنفس الاسم) |
 | `--no-srt` | مفيش ملف ترجمة |
+| `--image-provider auto\|pollinations\|openai\|none` | مزوّد الصور |
 | `--jobs N` | رندر N مشهد في نفس الوقت (افتراضي ١) |
 | `--karaoke` | ترجمة كلمة بكلمة (\k) بتوقيتات edge-tts — محتاج `--tts` |
 | `--format 9:16\|4:5\|1:1\|16:9` | مقاس الفيديو (افتراضي 9:16) |
@@ -141,6 +142,28 @@ cd templates/explainer_ar
 - محتاج `--tts`: مع `--audio-dir` أو `--silent` مفيش توقيتات كلمات، والقالب بيطبع
   تنبيه وبيرجع للترجمة العادية بدل ما يوقع.
 - لو حصل مشكلة في جلب التوقيتات، بيرجع للترجمة العادية كمان (من غير ما يفشل الرندر).
+
+## مزوّد الصور
+
+```bash
+# الافتراضي: خدمة مجانية بدون مفتاح (Pollinations)
+./run.sh script.json out.mp4 --tts
+
+# أي API متوافق مع OpenAI (OpenAI نفسه، أو سيرفر محلي، أو أي خدمة بتتكلم نفس البروتوكول)
+export CONTENTKIT_IMAGE_API="https://api.openai.com/v1"
+export CONTENTKIT_IMAGE_KEY="sk-..."          # لو الخدمة محتاجة مفتاح
+export CONTENTKIT_IMAGE_MODEL="gpt-image-1"    # اختياري
+./run.sh script.json out.mp4 --tts --image-provider openai
+
+# من غير توليد خالص
+./run.sh script.json out.mp4 --tts --image-provider none
+```
+
+- `auto` (الافتراضي) بيختار `openai` لو `CONTENTKIT_IMAGE_API` متظبط، وإلا `pollinations`.
+- الطلب بيتبعت لـ`POST {CONTENTKIT_IMAGE_API}/images/generations` بـ`b64_json`،
+  والمقاس بيتحدد من نسبة الكادر (1024×1536 للعمودي، 1024×1024 للمربع، 1536×1024 للعريض).
+- `none` معناها: مفيش صور مولّدة، المشهد بياخد خلفية متدرجة أو الصورة اللي إنت حاططها.
+- مفتاحك بيتقري من البيئة، مش من السكريبت ومش بيتكتب في أي ملف.
 
 ## السرعة
 

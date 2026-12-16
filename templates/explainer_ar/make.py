@@ -510,8 +510,78 @@ def to_jpeg(raw, dst):
     sh(["ffmpeg", "-y", "-v", "error", "-i", str(raw), "-q:v", "2", str(dst)])
 
 
-def ai_fetch(prompt, seed, max_wait):
-    """صورة من الخدمة المجانية. بيرجع (bytes, url) أو (None, سبب الفشل)."""
+# ===== مزوّد الصور =====
+# auto: لو فيه CONTENTKIT_IMAGE_API يستخدم OpenAI-compatible، وإلا الخدمة المجانية.
+# none: مفيش توليد خالص (خلفيات متدرجة أو صورك).
+PROVIDERS = ("auto", "pollinations", "openai", "none")
+
+
+def provider_of(a):
+    """المزوّد الفعلي بعد ما نحل auto."""
+    p = (a.image_provider or "auto").strip().lower()
+    if p not in PROVIDERS:
+        raise BadScript(f'مزوّد الصور "{p}" مش معروف. المتاح: {", ".join(PROVIDERS)}')
+    if p == "auto":
+        return "openai" if os.environ.get("CONTENTKIT_IMAGE_API") else "pollinations"
+    return p
+
+
+def openai_size():
+    """مقاس الصورة المطلوب من API متوافق مع OpenAI حسب نسبة الكادر."""
+    r = W / H
+    if r < 0.85:
+        return "1024x1536"
+    if r > 1.2:
+        return "1536x1024"
+    return "1024x1024"
+
+
+def openai_fetch(prompt, max_wait):
+    """صورة من أي API متوافق مع OpenAI (/images/generations)."""
+    base = os.environ.get("CONTENTKIT_IMAGE_API", "").rstrip("/")
+    key = os.environ.get("CONTENTKIT_IMAGE_KEY", "")
+    model = os.environ.get("CONTENTKIT_IMAGE_MODEL", "gpt-image-1")
+    if not base:
+        raise BadScript("مزوّد openai محتاج CONTENTKIT_IMAGE_API "
+                        "(مثال: https://api.openai.com/v1)")
+    body = json.dumps({"model": model, "prompt": prompt, "n": 1,
+                       "size": openai_size()}).encode("utf-8")
+    headers = {"Content-Type": "application/json", "User-Agent": "ContentKit/1.0"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    url = base + "/images/generations"
+    try:
+        req = urllib.request.Request(url, data=body, headers=headers)
+        with urllib.request.urlopen(req, timeout=min(180, max_wait)) as r:
+            payload = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = e.read()[:200].decode("utf-8", "replace")
+        return None, f"HTTP {e.code}: {detail}"
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e}"
+    items = payload.get("data") or []
+    if not items:
+        return None, "رد من غير صور"
+    item = items[0]
+    if item.get("b64_json"):
+        import base64
+        try:
+            return base64.b64decode(item["b64_json"]), url
+        except (ValueError, TypeError):
+            return None, "b64 غير صالح"
+    if item.get("url"):
+        try:
+            with urllib.request.urlopen(item["url"], timeout=120) as r:
+                return r.read(), item["url"]
+        except Exception as e:
+            return None, f"تحميل الصورة: {type(e).__name__}"
+    return None, "رد من غير b64_json ولا url"
+
+
+def ai_fetch(prompt, seed, max_wait, provider="pollinations"):
+    """صورة من المزوّد المختار. بيرجع (bytes, url) أو (None, سبب الفشل)."""
+    if provider == "openai":
+        return openai_fetch(prompt, max_wait)
     q = urllib.parse.urlencode({"width": IMG_W, "height": IMG_H,
                                 "seed": seed, "nologo": "true"})
     url = IMG_API + urllib.parse.quote(prompt, safe="") + "?" + q
@@ -552,12 +622,12 @@ def _save_manifest(cache, manifest):
         json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def resolve_image(sc, idx, a, cache, manifest, registry=None):
+def resolve_image(sc, idx, a, cache, manifest, registry=None, provider="pollinations"):
     """صورة المشهد: من الخدمة (بالكاش) وإلا صورة المشهد وإلا الوضع المرسوم."""
     style = sc.get("number_style", a.number_style)
     registry = registry or {}
     prompt = build_image_prompt(sc, style, registry) if has_cinematic(sc) else ""
-    if a.image_source == "drawn" or not prompt:
+    if a.image_source == "drawn" or not prompt or provider == "none":
         return scene_image(sc)
     seed = (a.image_seed or 1000) + idx
     # شخصية مسجّلة: نفس البذرة في كل مشهد بتستخدمها، عشان الوش يفضل قريب
@@ -573,7 +643,7 @@ def resolve_image(sc, idx, a, cache, manifest, registry=None):
         print(f"   مشهد {idx:02d}: صورة محفوظة {f.name}")
         return f
     print(f"   مشهد {idx:02d}: بنولّد صورة… ({a.image_source})")
-    data, info = ai_fetch(prompt, seed, a.image_max_wait)
+    data, info = ai_fetch(prompt, seed, a.image_max_wait, provider)
     if data:
         if data[:3] == b"\xff\xd8\xff":
             f.write_bytes(data)
@@ -875,6 +945,9 @@ def main():
     ap.add_argument("--srt", default=None,
                     help="مسار ملف الترجمة (افتراضي: جنب الفيديو بنفس الاسم)")
     ap.add_argument("--no-srt", action="store_true", help="مفيش ملف ترجمة")
+    ap.add_argument("--image-provider", default="auto",
+                    help="مزوّد الصور: auto (افتراضي) أو pollinations أو openai "
+                         "(محتاج CONTENTKIT_IMAGE_API) أو none")
     ap.add_argument("--image-source", choices=["auto", "ai", "drawn"], default="auto",
                     help="auto: خدمة مجانية لو فيه وصف سينمائي، وإلا رسم")
     ap.add_argument("--image-cache", default=None,
@@ -958,8 +1031,11 @@ def main():
     mpath = cache / "manifest.json"
     manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {}
 
+    provider = provider_of(a)
+    if provider != "pollinations" or a.image_provider:
+        print(f"   مزوّد الصور: {provider}")
     print(f"0/4 صور {len(scenes)} مشهد (المصدر: {a.image_source})")
-    images = [resolve_image(sc, i, a, cache, manifest, registry)
+    images = [resolve_image(sc, i, a, cache, manifest, registry, provider)
               for i, sc in enumerate(scenes, 1)]
     made = sum(1 for k in manifest if manifest[k].get("file"))
     print(f"   صور من الخدمة: {made}/{len(scenes)}  (الكاش: {cache})")
