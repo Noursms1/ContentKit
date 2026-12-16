@@ -1,5 +1,7 @@
 out/
 *.mp4
+# معاينة الـREADME لازم تكون في المستودع
+!docs/preview/*.mp4
 *.wav
 *.mp3
 *.srt
