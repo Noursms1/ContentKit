@@ -3,7 +3,14 @@
 PASS_N=0
 FAIL_N=0
 pass() { PASS_N=$((PASS_N + 1)); echo "PASS $1"; }
-fail() { FAIL_N=$((FAIL_N + 1)); echo "FAIL $1 :: $2"; }
+fail() {
+  FAIL_N=$((FAIL_N + 1))
+  echo "FAIL $1 :: $2"
+  # على GitHub Actions بنطلّع الخطأ كـannotation عشان يبان في الـAPI من غير لوجات
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    echo "::error::FAIL $1 :: $(echo "$2" | head -1)"
+  fi
+}
 finish() {
   echo
   echo "نجح $PASS_N · فشل $FAIL_N"

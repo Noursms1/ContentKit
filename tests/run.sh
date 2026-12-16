@@ -24,4 +24,7 @@ if [ ${#FAILED[@]} -eq 0 ]; then
   exit 0
 fi
 echo "فشل: ${FAILED[*]}"
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  echo "::error::ملفات اختبار فشلت: ${FAILED[*]}"
+fi
 exit 1
