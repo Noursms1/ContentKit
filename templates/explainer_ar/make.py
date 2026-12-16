@@ -66,7 +66,17 @@ def arabic_font_family():
 
 
 FONT = find_font()
-W, H = 1080, 1920
+W, H = 1080, 1920          # بتتغير من --format في main()
+
+# المقاسات المدعومة: العرض والارتفاع، ومقاس صورة التوليد اللي يناسب النسبة
+# (الخدمة المجانية حدها 768×768 مساحة، فكل مقاس تحت الحد ده)
+FORMATS = {
+    "9:16": (1080, 1920, 576, 1024),
+    "4:5":  (1080, 1350, 640, 800),
+    "1:1":  (1080, 1080, 768, 768),
+    "16:9": (1920, 1080, 1024, 576),
+}
+IMG_W, IMG_H = 576, 1024   # بتتغير مع المقاس
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 DEFAULT_VOICE = "ar-EG-ShakirNeural"
@@ -153,7 +163,9 @@ def hex_of(rgb):
     return "0x%02X%02X%02X" % tuple(rgb)
 
 
-CORNER_Y = 1230        # مكان الرقم الصغير: فوق شريط الترجمة (الترجمة بتبدأ ~1440)
+def corner_y():
+    """مكان الرقم الصغير: فوق شريط الترجمة بنسبة من ارتفاع الكادر."""
+    return int(H * 0.64)
 
 
 def sh(cmd, **kw):
@@ -263,27 +275,34 @@ def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
     font = font if font and Path(font).exists() else ""
     accent, accent2, txt = T["accent"], T["accent2"], T["text"]
     ax0, ax1 = W - 140, 140          # السهم: من 940 لـ140
-    f = _grow(0, 16, accent, min(0.8, secs), hold=True)
+    f = _grow(0, max(8, round(H * 0.008)), accent, min(0.8, secs), hold=True)
     if font and number_style == "corner":
         # رقم صغير في الركن، فوق شريط الترجمة، والعدّاد جنبه:
         # الكادر كله فاضي للصورة، ومفيش رقم على وش حد.
-        f.append(f"drawtext=fontfile={font}:text='{idx:02d}':fontsize=104:"
+        f.append(f"drawtext=fontfile={font}:text='{idx:02d}':"
+                 f"fontsize={round(H * 0.054)}:"
                  f"fontcolor={accent}:box=1:boxcolor=black@0.35:boxborderw=16:"
-                 f"x=56:y={CORNER_Y}:alpha='min(1,t/0.35)'")
-        f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':fontsize=44:"
+                 f"x={round(W * 0.052)}:y={corner_y()}:alpha='min(1,t/0.35)'")
+        f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':"
+                 f"fontsize={round(H * 0.023)}:"
                  f"fontcolor={txt}@0.9:box=1:boxcolor=black@0.35:boxborderw=10:"
-                 f"x=214:y={CORNER_Y + 44}:alpha='min(1,t/0.5)'")
+                 f"x={round(W * 0.198)}:y={corner_y() + round(H * 0.023)}:"
+                 f"alpha='min(1,t/0.5)'")
     elif font:
         # رقم المشهد: بيزحف من بره الشمال لحد النص
-        f.append(f"drawtext=fontfile={font}:text='{idx:02d}':fontsize=260:fontcolor={txt}:"
-                 f"x='if(lt(t,0.7),-tw+(w/2+tw)*t/0.7,(w-tw)/2)':y=(h-text_h)/2-120:"
+        f.append(f"drawtext=fontfile={font}:text='{idx:02d}':"
+                 f"fontsize={round(H * 0.135)}:fontcolor={txt}:"
+                 f"x='if(lt(t,0.7),-tw+(w/2+tw)*t/0.7,(w-tw)/2)':"
+                 f"y=(h-text_h)/2-{round(H * 0.0625)}:"
                  f"alpha='min(1,t/0.45)'")
         # العدّاد: بيظهر بعد 0.6 ثانية
-        f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':fontsize=54:"
-                 f"fontcolor={accent}:x=(w-text_w)/2:y=(h-text_h)/2+120:"
+        f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':"
+                 f"fontsize={round(H * 0.028)}:"
+                 f"fontcolor={accent}:x=(w-text_w)/2:y=(h-text_h)/2+{round(H * 0.0625)}:"
                  f"alpha='if(lt(t,0.6),0,min(1,(t-0.6)/0.4))'")
         # السهم: بيتحرك يمين->شمال في 1.4 ثانية
-        f.append(f"drawtext=fontfile={font}:text='\u2190':fontsize=150:fontcolor={accent}:"
+        f.append(f"drawtext=fontfile={font}:text='\u2190':"
+                 f"fontsize={round(H * 0.078)}:fontcolor={accent}:"
                  f"x='{ax0}-({ax0 - ax1})*min(1,t/1.4)':y=h*0.66:alpha='min(1,t/0.4)'")
     # خط تحت السهم بيتحرك معاه (نفس المعادلة، خطوة خطوة)
     anim = min(1.4, secs)
@@ -291,13 +310,14 @@ def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
     for k in range(steps):
         x = int(ax0 - (ax0 - ax1) * (k + 1) / steps)
         t0, t1 = anim * k / steps, anim * (k + 1) / steps
-        f.append(f"drawbox=x={x}:y={int(H * 0.66) + 170}:w=200:h=8:"
+        f.append(f"drawbox=x={x}:y={int(H * 0.66) + round(H * 0.088)}:w=200:h=8:"
                  f"color={txt}@0.8:t=fill:enable='between(t,{t0:.3f},{t1:.3f})'")
     if number_style != "corner":
-        f.append(f"drawbox=x={ax1}:y={int(H * 0.66) + 170}:w=200:h=8:"
+        f.append(f"drawbox=x={ax1}:y={int(H * 0.66) + round(H * 0.088)}:w=200:h=8:"
                  f"color={txt}@0.8:t=fill:enable='gte(t,{anim:.3f})'")
     # شريط التقدم: بيتملي على طول المشهد
-    f += _grow(H - 10, 10, accent2, max(secs, 0.1), steps=40)
+    f += _grow(H - max(6, round(H * 0.005)), max(6, round(H * 0.005)), accent2,
+               max(secs, 0.1), steps=40)
     if image:
         frames = max(2, int(round(secs * 25)))
         NF = frames
@@ -439,7 +459,7 @@ def build_image_prompt(sc, number_style="center", registry=None):
         parts.append(str(sc["lens"]))
     if sc.get("light"):
         parts.append("lighting: " + str(sc["light"]))
-    if number_style != "corner":
+    if number_style != "corner" and H > W:
         parts.append(IMG_COMPOSE)
     parts.append("consistent character appearance across shots, same wardrobe")
     parts.append(IMG_STYLE)
@@ -517,7 +537,7 @@ def resolve_image(sc, idx, a, cache, manifest, registry=None):
             seed = int(c["seed"])
             break
     # البذرة جزء من البصمة: لو غيّرت --image-seed لازم تتولد صورة جديدة
-    h = hashlib.sha1(f"{prompt}|seed={seed}".encode("utf-8")).hexdigest()[:10]
+    h = hashlib.sha1(f"{prompt}|seed={seed}|{IMG_W}x{IMG_H}".encode("utf-8")).hexdigest()[:10]
     f = cache / f"{h}.jpg"      # الاسم بالبصمة بس: ترتيب المشاهد مابيبوّظش الكاش
     if f.exists() and f.stat().st_size > 8000:
         print(f"   مشهد {idx:02d}: صورة محفوظة {f.name}")
@@ -775,6 +795,8 @@ def main():
     ap.add_argument("--total", type=float, default=None,
                     help="مدة الفيديو بالثواني (بيطوّل بس)")
     ap.add_argument("--source", default=None, help="فيديو تاخد منه المدة")
+    ap.add_argument("--format", default=None, choices=list(FORMATS),
+                    help="مقاس الفيديو: 9:16 (افتراضي) أو 4:5 أو 1:1 أو 16:9")
     ap.add_argument("--theme", default=None,
                     help="ثيم بالاسم (night, paper) أو مسار ملف JSON، أو سايبه فاضي "
                          "لو الثيم جوّه السكريبت")
@@ -789,9 +811,13 @@ def main():
     else:
         SCRIPT_DIR = Path.cwd()
 
-    global SUB_FAMILY
+    global SUB_FAMILY, W, H, IMG_W, IMG_H
     SUB_FAMILY = arabic_font_family()
     data = load_data(a)
+    fmt = (a.format or data.get("format") or "9:16")
+    if fmt not in FORMATS:
+        raise BadScript(f'المقاس "{fmt}" مش مدعوم. المتاح: {", ".join(FORMATS)}')
+    W, H, IMG_W, IMG_H = FORMATS[fmt]
     scenes = data.get("scenes")
     registry = validate(data, scenes)
     if a.silent and (a.tts or a.audio_dir):
@@ -802,6 +828,9 @@ def main():
         raise BadScript("--music-volume لازم يكون بين ٠ و٢ (٠.٢٢ يعني ٢٢٪ من صوت الكلام).")
     check_audio_dir(a, len(scenes))
     theme = load_theme(a, data)
+    theme["sub_size"] = max(18, round(float(theme["sub_size"]) * H / 1920))
+    theme["sub_margin_v"] = max(10, round(float(theme["sub_margin_v"]) * H / 1920))
+    print(f"   مقاس: {fmt} ({W}×{H}) · ثيم: {theme['name']}")
     if theme.get("logo"):
         lp = Path(str(theme["logo"])).expanduser()
         if not lp.is_absolute():
