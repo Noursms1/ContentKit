@@ -33,9 +33,9 @@
     {
       "text": "الصح بيوجع في الأول، وبعدين بيفضل وجع.",
       "shot": "medium",
-      "scene": "rain running down a window at night, blurred green city lights outside, close-up of the glass, no people",
+      "scene": "rain running down a window at night with glowing green code reflected in the wet glass, abstract close-up of the glass and water, dark background, no people, no faces, no figures",
       "lens": "85mm lens",
-      "light": "green and cyan city light through the wet glass",
+      "light": "green glow reflected in the wet glass",
       "motion": "push_out",
       "number_style": "corner"
     },
@@ -51,9 +51,9 @@
     {
       "text": "عايز تعرف، ولا عايز ترتاح؟",
       "shot": "close-up",
-      "scene": "an old cracked mirror in a dark room reflecting green light, no people",
+      "scene": "a doorway of bright green light in a dark concrete room, dust in the air, cables on the floor, empty, no people, no faces, no figures",
       "lens": "50mm lens",
-      "light": "green light reflecting off the broken glass",
+      "light": "green light spilling from the doorway",
       "motion": "bob",
       "number_style": "corner"
     }
