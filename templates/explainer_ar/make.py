@@ -302,6 +302,13 @@ def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
     عدّاد بيظهر، سهم بيتحرك يمين->شمال، وشريط تقدم بيتملي."""
     T = theme or DEFAULT_THEME
     font = T.get("font") or FONT
+    if font and not Path(font).exists():      # اسم عيلة مش مسار: نحلها بالخطوط
+        try:
+            got = subprocess.run(["fc-match", "-f", "%{file}", font],
+                                 capture_output=True, text=True).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            got = ""
+        font = got if got and Path(got).exists() else FONT
     font = font if font and Path(font).exists() else ""
     accent, accent2, txt = T["accent"], T["accent2"], T["text"]
     ax0, ax1 = W - 140, 140          # السهم: من 940 لـ140
@@ -1110,8 +1117,8 @@ def main():
             raise BadScript(f"الثيم: مفيش صورة شعار على المسار {lp}")
         theme["logo"] = str(lp)
     karaoke_on = bool(a.karaoke or theme.get("karaoke"))
-    if karaoke_on and (a.silent or a.audio_dir):
-        print("   تنبيه: الكاريوكي محتاج توقيتات edge-tts، فمش هيشتغل من غير --tts")
+    if karaoke_on and a.silent:
+        print("   تنبيه: الكاريوكي محتاج صوت وتوقيتات كلمات، فمش هيشتغل مع --silent")
         karaoke_on = False
     if a.validate_only:
         errs = schema_check(data)
@@ -1160,7 +1167,24 @@ def main():
         for i, sc in enumerate(scenes, 1):
             w = work / f"s{i:02d}.wav"
             if a.audio_dir:
-                trim_silence(Path(a.audio_dir).expanduser() / f"s{i:02d}.wav", w)
+                src = Path(a.audio_dir).expanduser() / f"s{i:02d}.wav"
+                trim_silence(src, w)
+                # كاريوكي من مجلد صوت جاهز: لو جنب الملف sNN.words.jsonl
+                if karaoke_on:
+                    jf = src.with_suffix(".words.jsonl")
+                    ws = []
+                    if jf.exists():
+                        for ln in jf.read_text(encoding="utf-8").splitlines():
+                            try:
+                                d0 = json.loads(ln)
+                                ws.append((float(d0["t"]), float(d0["t"]) + float(d0["d"]),
+                                           str(d0["w"])))
+                            except (ValueError, KeyError):
+                                continue
+                    if ws:
+                        off = speech_offset(src)
+                        scene_words[i - 1] = [(max(0.0, t0 - off), max(0.0, t1 - off), t)
+                                              for t0, t1, t in ws]
             elif a.tts and not a.silent:
                 raw = work / f"s{i:02d}.raw.wav"
                 synth(sc["text"], raw, a.voice, a.rate, want_words=karaoke_on)

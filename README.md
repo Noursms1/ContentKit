@@ -145,6 +145,16 @@ cd templates/explainer_ar
   تنبيه وبيرجع للترجمة العادية بدل ما يوقع.
 - لو حصل مشكلة في جلب التوقيتات، بيرجع للترجمة العادية كمان (من غير ما يفشل الرندر).
 
+## مثال: فيلم قصير بروح الماتريكس
+
+`samples/script_matrix.json` و`samples/theme_matrix.json` مثال كامل: ستة مشاهد، ثيم
+أسود/أخضر فوسفوري بخط مونو سبيس، ترجمة كاريوكي، وستة برومبتات صور. شغّله زي ما هو:
+
+```bash
+cd templates/explainer_ar
+./run.sh samples/script_matrix.json out.mp4 --tts --karaoke --total 20
+```
+
 ## مزوّد الصور
 
 ```bash

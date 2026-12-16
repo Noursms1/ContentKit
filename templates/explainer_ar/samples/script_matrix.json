@@ -1,0 +1,61 @@
+{
+  "_note": "ديمو: فيلم قصير بروح الماتريكس — سطور أصلية بالعربي، مش مترجمة من الفيلم. ثيم matrix وكاريوكي.",
+  "theme": "theme_matrix.json",
+  "format": "9:16",
+  "scenes": [
+    {
+      "text": "كل حاجة حواليك مجرد قشرة.",
+      "shot": "medium",
+      "scene": "close-up of glowing green characters falling in vertical columns on a black background, shallow depth of field, sharp glyphs, no people",
+      "lens": "50mm lens",
+      "light": "only the green glow of the characters",
+      "motion": "parallax",
+      "number_style": "corner"
+    },
+    {
+      "text": "الاختيار بيبدأ لما تسأل: ليه؟",
+      "shot": "wide",
+      "scene": "a dark room lit only by the green glow of a computer monitor, an empty chair, cables on the desk, dust in the air, no people",
+      "lens": "35mm lens",
+      "light": "green monitor glow in a black room",
+      "motion": "push_in",
+      "number_style": "corner"
+    },
+    {
+      "text": "في حاجة تحت السطح مستنية حد يبص.",
+      "shot": "close-up",
+      "scene": "a small glowing green capsule on a wet black surface, reflections, extreme close-up, no people",
+      "lens": "100mm macro lens",
+      "light": "green light from the capsule itself",
+      "motion": "drift_right",
+      "number_style": "corner"
+    },
+    {
+      "text": "الصح بيوجع في الأول، وبعدين بيفضل وجع.",
+      "shot": "medium",
+      "scene": "rain running down a window at night, blurred green city lights outside, close-up of the glass, no people",
+      "lens": "85mm lens",
+      "light": "green and cyan city light through the wet glass",
+      "motion": "push_out",
+      "number_style": "corner"
+    },
+    {
+      "text": "لما تشوف، مابترجعش تشوف زي الأول.",
+      "shot": "wide",
+      "scene": "a long dark corridor with a bright doorway of green light at the end, symmetrical perspective, empty, no people",
+      "lens": "24mm lens",
+      "light": "green light at the end of the corridor",
+      "motion": "drift_left",
+      "number_style": "corner"
+    },
+    {
+      "text": "عايز تعرف، ولا عايز ترتاح؟",
+      "shot": "close-up",
+      "scene": "an old cracked mirror in a dark room reflecting green light, no people",
+      "lens": "50mm lens",
+      "light": "green light reflecting off the broken glass",
+      "motion": "bob",
+      "number_style": "corner"
+    }
+  ]
+}

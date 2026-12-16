@@ -1,0 +1,14 @@
+{
+  "name": "matrix",
+  "accent": "0x00FF6A",
+  "accent2": "0x00C853",
+  "text": "0xD8FFE0",
+  "bg0": [2, 8, 4],
+  "bg1": [6, 22, 12],
+  "gap": "0x020A04",
+  "font": "DejaVu Sans Mono",
+  "sub_size": 82,
+  "sub_margin_v": 240,
+  "sub_color": "&H00E6FFE6",
+  "sub_outline": 5
+}
