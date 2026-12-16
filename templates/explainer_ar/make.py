@@ -17,15 +17,60 @@
 
 مدة الفيديو: بطول التعليق افتراضيًا، أو --total، أو --source. بنطوّل بس.
 """
-import argparse, hashlib, json, shutil, subprocess, sys, tempfile, time
+import argparse, hashlib, json, os, shutil, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FONT_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    "/Library/Fonts/Arial Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+    "C:/Windows/Fonts/segoeuib.ttf",
+]
+ARABIC_FAMILIES = ["Noto Naskh Arabic", "Noto Sans Arabic", "Amiri", "Cairo",
+                   "Scheherazade New", "DejaVu Sans"]
+
+
+def find_font():
+    """خط العناصر المتحركة: مسار موجود فعلاً، أو مسار من fc-match، أو فاضي.
+
+    FONT=... في البيئة بيغلب، عشان تقدر تختار خطك على أي نظام.
+    """
+    env = os.environ.get("CONTENTKIT_FONT", "").strip()
+    for c in ([env] if env else []) + FONT_CANDIDATES:
+        if c and Path(c).exists():
+            return c
+    try:
+        out = subprocess.run(["fc-match", "-f", "%{file}", "sans:bold"],
+                             capture_output=True, text=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    return out if out and Path(out).exists() else ""
+
+
+def arabic_font_family():
+    """اسم عيلة خط عربي موجود على الجهاز فعلاً، بدل ما نطلب اسم مش متثبت."""
+    for fam in ARABIC_FAMILIES:
+        try:
+            out = subprocess.run(["fc-match", "-f", "%{family}", fam],
+                                 capture_output=True, text=True).stdout
+        except (OSError, subprocess.SubprocessError):
+            return "sans-serif"
+        if fam.lower() in (out or "").lower():
+            return fam
+    return "sans-serif"        # libass هيختار بديل
+
+
+FONT = find_font()
 W, H = 1080, 1920
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 DEFAULT_VOICE = "ar-EG-ShakirNeural"
+SUB_FAMILY = "sans-serif"     # بتتحدد من خطوط الجهاز في main()
 CORNER_Y = 1230        # مكان الرقم الصغير: فوق شريط الترجمة (الترجمة بتبدأ ~1440)
 
 
@@ -297,6 +342,20 @@ def build_image_prompt(sc, number_style="center", registry=None):
     return ", ".join(p for p in parts if p)
 
 
+def is_image(data):
+    """JPEG أو PNG أو WebP. الخدمة ساعات بترد PNG، والفحص القديم كان بيرفضها."""
+    if not data or len(data) < 8000:
+        return False
+    return (data[:3] == b"\xff\xd8\xff"                      # JPEG
+            or data[:8] == b"\x89PNG\r\n\x1a\n"            # PNG
+            or (data[:4] == b"RIFF" and data[8:12] == b"WEBP"))  # WebP
+
+
+def to_jpeg(raw, dst):
+    """أي صورة مدعومة -> JPEG عشان باقي الخط بيشتغل على .jpg."""
+    sh(["ffmpeg", "-y", "-v", "error", "-i", str(raw), "-q:v", "2", str(dst)])
+
+
 def ai_fetch(prompt, seed, max_wait):
     """صورة من الخدمة المجانية. بيرجع (bytes, url) أو (None, سبب الفشل)."""
     q = urllib.parse.urlencode({"width": IMG_W, "height": IMG_H,
@@ -309,7 +368,7 @@ def ai_fetch(prompt, seed, max_wait):
             req = urllib.request.Request(url, headers={"User-Agent": "ContentKit/1.0"})
             with urllib.request.urlopen(req, timeout=120) as r:
                 data = r.read()
-            if data[:3] == b"\xff\xd8\xff" and len(data) > 8000:
+            if is_image(data):
                 return data, url
             why = f"رد مش صورة ({len(data)} بايت)"
         except urllib.error.HTTPError as e:
@@ -346,11 +405,6 @@ def resolve_image(sc, idx, a, cache, manifest, registry=None):
     prompt = build_image_prompt(sc, style, registry) if has_cinematic(sc) else ""
     if a.image_source == "drawn" or not prompt:
         return scene_image(sc)
-    h = hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:10]
-    f = cache / f"{h}.jpg"      # الاسم بالبصمة بس: ترتيب المشاهد مابيبوّظش الكاش
-    if f.exists() and f.stat().st_size > 8000:
-        print(f"   مشهد {idx:02d}: صورة محفوظة {f.name}")
-        return f
     seed = (a.image_seed or 1000) + idx
     # شخصية مسجّلة: نفس البذرة في كل مشهد بتستخدمها، عشان الوش يفضل قريب
     for name in sc.get("cast") or []:
@@ -358,10 +412,23 @@ def resolve_image(sc, idx, a, cache, manifest, registry=None):
         if isinstance(c, dict) and c.get("seed"):
             seed = int(c["seed"])
             break
+    # البذرة جزء من البصمة: لو غيّرت --image-seed لازم تتولد صورة جديدة
+    h = hashlib.sha1(f"{prompt}|seed={seed}".encode("utf-8")).hexdigest()[:10]
+    f = cache / f"{h}.jpg"      # الاسم بالبصمة بس: ترتيب المشاهد مابيبوّظش الكاش
+    if f.exists() and f.stat().st_size > 8000:
+        print(f"   مشهد {idx:02d}: صورة محفوظة {f.name}")
+        return f
     print(f"   مشهد {idx:02d}: بنولّد صورة… ({a.image_source})")
     data, info = ai_fetch(prompt, seed, a.image_max_wait)
     if data:
-        f.write_bytes(data)
+        if data[:3] == b"\xff\xd8\xff":
+            f.write_bytes(data)
+        else:                       # PNG/WebP: نحوله JPEG قبل ما نستخدمه
+            raw = cache / f"{h}.raw"
+            raw.write_bytes(data)
+            to_jpeg(raw, f)
+            raw.unlink(missing_ok=True)
+            data = f.read_bytes()
         manifest[str(idx)] = {"file": f.name, "prompt": prompt, "url": info,
                               "seed": seed, "bytes": len(data),
                               "sha256": hashlib.sha256(data).hexdigest(),
@@ -573,7 +640,8 @@ def main():
                     help="يولّد التعليق الصوتي من نص المشاهد")
     ap.add_argument("--voice", default=DEFAULT_VOICE, help="صوت التعليق (افتراضي مصري)")
     ap.add_argument("--rate", default="+8%", help="سرعة التعليق")
-    ap.add_argument("--silent", action="store_true", help="صمت بطول مقدّر (افتراضي)")
+    ap.add_argument("--silent", action="store_true",
+                    help="فيديو من غير صوت (افتراضي لو مفيش --tts ولا --audio-dir)")
     ap.add_argument("--gap", type=float, default=0.35)
     ap.add_argument("--music", default="auto",
                     help="موسيقى خلفية: auto (افتراضي) أو calm/warm/pulse أو مسار ملف، "
@@ -614,9 +682,15 @@ def main():
     else:
         SCRIPT_DIR = Path.cwd()
 
+    global SUB_FAMILY
+    SUB_FAMILY = arabic_font_family()
     data = load_data(a)
     scenes = data.get("scenes")
     registry = validate(data, scenes)
+    if a.silent and (a.tts or a.audio_dir):
+        raise BadScript("--silent مابيتفعش مع --tts أو --audio-dir: اختار واحد.\n"
+                        "   --silent = فيديو من غير صوت، --tts = تعليق من النص، "
+                        "--audio-dir = تسجيلك.")
     if a.music_volume < 0 or a.music_volume > 2:
         raise BadScript("--music-volume لازم يكون بين ٠ و٢ (٠.٢٢ يعني ٢٢٪ من صوت الكلام).")
     check_audio_dir(a, len(scenes))
@@ -649,7 +723,7 @@ def main():
             w = work / f"s{i:02d}.wav"
             if a.audio_dir:
                 trim_silence(Path(a.audio_dir).expanduser() / f"s{i:02d}.wav", w)
-            elif a.tts:
+            elif a.tts and not a.silent:
                 raw = work / f"s{i:02d}.raw.wav"
                 synth(sc["text"], raw, a.voice, a.rate)
                 trim_silence(raw, w)
@@ -712,10 +786,16 @@ def main():
         lst = work / "list.txt"
         lst.write_text("".join(f"file '{s}'\n" for s in timeline), encoding="utf-8")
         video = work / "video.mp4"
-        # إعادة ترميز في الدمج: المقاطع مش متطابقة الباراميتر بالكامل فـ-c copy بيفشل
-        sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-            "-r", "25", video])
+        # الدمج بـ-c copy: المقاطع كلها بنفس الباراميتر (نفس الإنكودر والمقاس والفريم ريت)،
+        # فمفيش داعي لترميز تاني بيضيّع جودة ووقت. لو فشل لأي سبب، بنرجع لإعادة الترميز.
+        try:
+            sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst,
+                "-c", "copy", video])
+        except subprocess.CalledProcessError:
+            print("   الدمج السريع فشل، بنعيد الترميز")
+            sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst,
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-pix_fmt", "yuv420p", "-r", "25", video])
 
         print(f"3/4 صوت + ترجمة (المدة {total_len:.2f}s)")
         ins = ["-f", "lavfi", "-i", f"anullsrc=r=48000:cl=mono:d={total_len:.3f}"]
@@ -739,7 +819,7 @@ def main():
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
             "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
             "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-            "Style: Default,Noto Naskh Arabic,84,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,"
+            f"Style: Default,{SUB_FAMILY},84,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,"
             "0,0,0,0,100,100,0,0,1,4,0,2,80,80,230,1",
             "", "[Events]",
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -750,6 +830,10 @@ def main():
                        f"{ass_time(starts[i] + scene_dur[i])},Default,,0,0,0,,{sc['text']}")
         (work / "subs.ass").write_text("\n".join(ass), encoding="utf-8")
 
+        if not FONT:
+            print("   تنبيه: مفيش خط للعناصر المتحركة على الجهاز، فالرقم والسهم "
+                  "مش هيظهروا. حدّد خطك بـ CONTENTKIT_FONT=/path/to/font.ttf")
+        print(f"   خط الترجمة: {SUB_FAMILY}")
         print("4/4 تصدير")
         loud = "loudnorm=I=-16:TP=-1.5:LRA=11"
         if music:

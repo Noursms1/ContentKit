@@ -11,8 +11,20 @@ finish() {
 }
 # مدة الملف بالثواني
 d() { ffprobe -v error -show_entries format=duration -of csv=p=0 "$1"; }
-# مقارنة برقم قريب
-near() { awk "BEGIN{exit !(($1-$2)<$3 && ($2-$1)<$3)}"; }
+# مقارنة برقم قريب. لو أي قيمة فاضية أو مش رقم بنفشل بصوت عالي،
+# بدل ما awk يطلع خطأ syntax والاختبار يعدّي كإنه نجح.
+near() {
+  local a="${1:-}" b="${2:-}" c="${3:-}" v
+  for v in "$a" "$b" "$c"; do
+    case "$v" in
+      "" | *[!0-9.,-]*)
+        echo "FAIL near :: قيمة فاضية أو مش رقم: '$a' '$b' '$c'"
+        return 1
+        ;;
+    esac
+  done
+  awk "BEGIN{exit !(($a-$b)<$c && ($b-$a)<$c)}"
+}
 # متوسط الصوت في نافذة زمنية، بالـdB (رقم سالب، الأكبر = أعلى)
 vol() {
   ffmpeg -hide_banner -ss "$2" -t "$3" -i "$1" -af volumedetect -f null - 2>&1 |
