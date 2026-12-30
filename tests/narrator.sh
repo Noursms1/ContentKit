@@ -53,6 +53,34 @@ python3 tools/narrator.py check "$D/img.json" --profile egy-shabi >"$D/img.log" 
 grep -q "image_talk" "$D/img.log" && pass "الكلام عن الصورة: مرفوض" ||
   fail "الكلام عن الصورة" "مش اتلقط"
 
+# التكرار بالواو مش معلومة جديدة (كان بيفلت من القاعدة)
+printf '{"scenes":[{"text":"الغريب دفع زيادة.","narration":"الغريب دفع زيادة، وزيادة كتير."}]}' > "$D/waw.json"
+if python3 tools/narrator.py check "$D/waw.json" --profile egy-shabi >"$D/waw.log" 2>&1; then
+  fail "التكرار بالواو" "عدّى — واو ملزوقة اتحسبت معلومة جديدة"
+else
+  grep -q "caption_reading" "$D/waw.log" && pass "«وزيادة» اتحسبت تكرار مش معلومة جديدة" ||
+    fail "التكرار بالواو" "اترفض لسبب تاني: $(grep -m1 خطأ "$D/waw.log")"
+fi
+
+# معلومة مالهاش مصدر: تترفض وباسم الكلمة
+printf '{"scenes":[{"text":"الأسطى سيد بيفتح دكانه.","narration":"الأسطى سيد فتح دكانه سنة ١٩٤٨ وكان عنده تلات ولاد."}]}' > "$D/inv.json"
+if python3 tools/narrator.py check "$D/inv.json" --profile egy-shabi >"$D/inv.log" 2>&1; then
+  fail "معلومة بلا مصدر" "عدّت — الحكّاء بيخترع"
+else
+  grep -q "unsourced_fact" "$D/inv.log" && pass "معلومة بلا مصدر: مرفوضة" ||
+    fail "معلومة بلا مصدر" "القاعدة مش في التقرير"
+  grep -q "بلا مصدر: .*ولاد" "$D/inv.log" && pass "الرفض بيسمّي الكلمة اللي بلا مصدر" ||
+    fail "اسم الكلمة" "الرسالة مش بتسمّي الكلمة"
+fi
+
+# نفس السطر ومعه facts: مقبول
+printf '{"scenes":[{"text":"الأسطى سيد بيفتح دكانه.","narration":"الأسطى سيد فتح دكانه سنة ١٩٤٨ وكان عنده تلات ولاد.","facts":["الأسطى سيد فتح دكانه سنة ١٩٤٨ وكان عنده تلات ولاد."]}]}' > "$D/src.json"
+if python3 tools/narrator.py check "$D/src.json" --profile egy-shabi >"$D/src.log" 2>&1; then
+  pass "المعلومة اللي ليها مصدر في facts: مقبولة"
+else
+  fail "معلومة بمصدر" "اترفضت: $(grep -m1 خطأ "$D/src.log")"
+fi
+
 # --- القالب بيرفض قبل الرندر
 cat > "$D/bad.json" <<'JSON'
 {"narrator":"egy-shabi","scenes":[
@@ -75,6 +103,15 @@ fi
 grep -q "Traceback" "$D/bad.log" && fail "مفيش stack trace" "فيه Traceback" ||
   pass "مفيش stack trace"
 
+# القالب بيرفض الاختراع قبل الرندر
+printf '{"narrator":"egy-shabi","scenes":[{"text":"الأسطى سيد بيفتح دكانه.","narration":"الأسطى سيد فتح دكانه سنة ١٩٤٨ وكان عنده تلات ولاد."},{"text":"الشغل مش مستعجل.","narration":"الراجل ده مش بيسرّع، ويقول إن الخياطة في دقيقة بتفكّ في شهر."}]}' > "$D/inv2.json"
+if $RUN "$D/inv2.json" "$D/inv2.mp4" --silent --no-music --image-source drawn >"$D/inv2.log" 2>&1; then
+  fail "القالب بيرفض الاختراع" "طلع فيديو"
+else
+  grep -q "unsourced_fact" "$D/inv2.log" && pass "القالب بيرفض المعلومة بلا مصدر" ||
+    fail "القالب بيرفض الاختراع" "رسالة غريبة: $(head -1 "$D/inv2.log")"
+fi
+
 # --- سكريبت فيه narration ومفيش بروفايل
 printf '{"scenes":[{"text":"كابشن","narration":"سطر الحكّاء"}]}' > "$D/noprof.json"
 if $RUN "$D/noprof.json" "$D/np.mp4" --silent --no-music --image-source drawn >"$D/np.log" 2>&1; then
@@ -96,7 +133,7 @@ fi
 python3 - "$P" "$D/broken.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
-d["anti_patterns"][1]["detect"] = ["(غير مقفول"]
+[ap for ap in d["anti_patterns"] if ap["id"] == "msa_formal"][0]["detect"] = ["(غير مقفول"]
 json.dump(d, open(sys.argv[2], "w", encoding="utf-8"), ensure_ascii=False)
 PY
 if python3 tools/narrator.py check "$SAMPLE" --profile "$D/broken.json" >"$D/broken.log" 2>&1; then

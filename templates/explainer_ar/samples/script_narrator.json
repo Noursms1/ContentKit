@@ -14,40 +14,64 @@
       "narration": "في يوم من الأيام، الأسطى سيد فتح دكانه قبل الشمس، زي ما بيعمل من أربعين سنة.",
       "shot": "medium",
       "scene": "inside a tiny shoe-repair shop, one warm bulb, no people in the background",
-      "cast": ["sayyed"],
+      "cast": [
+        "sayyed"
+      ],
       "lens": "35mm lens",
       "light": "one warm bulb above",
-      "motion": "parallax"
+      "motion": "parallax",
+      "facts": [
+        "في يوم من الأيام الأسطى سيد فتح دكانه قبل الشمس.",
+        "بيعمل كده من أربعين سنة."
+      ]
     },
     {
       "text": "الشغل عنده مش مستعجل.",
       "narration": "الراجل ده مش بيسرّع، ويقول إن الخياطة اللي بتتعمل في دقيقة بتفكّ في شهر.",
       "shot": "closeup",
       "scene": "old hands stitching a leather shoe sole on a wooden last",
-      "cast": ["sayyed"],
+      "cast": [
+        "sayyed"
+      ],
       "lens": "50mm lens",
       "light": "warm side light",
-      "motion": "push_in"
+      "motion": "push_in",
+      "facts": [
+        "الراجل مش بيسرّع في شغله.",
+        "يقول إن الخياطة اللي بتتعمل في دقيقة بتفكّ في شهر."
+      ]
     },
     {
       "text": "الجاكت القديم رجع جديد.",
       "narration": "واحد جابه جاكت مقطّع، سيد بصّ له وقال: ده مش جاكت، ده حكاية سبع سنين.",
       "shot": "wide",
       "scene": "a worn jacket held up against the shop door, dust in the light",
-      "cast": ["sayyed"],
+      "cast": [
+        "sayyed"
+      ],
       "lens": "35mm lens",
       "light": "morning light through the door",
-      "motion": "drift_right"
+      "motion": "drift_right",
+      "facts": [
+        "واحد جابه جاكت مقطّع.",
+        "سيد بصّ له وقال: ده مش جاكت، ده حكاية سبع سنين."
+      ]
     },
     {
       "text": "الغريب دفع زيادة.",
       "narration": "الراجل فتح محفظته ودفع أكتر من اللي اتقال، وساب الباقي على الطرابيزة من غير كلام.",
       "shot": "closeup",
       "scene": "a hand leaving folded banknotes on a worn wooden table",
-      "cast": ["sayyed"],
+      "cast": [
+        "sayyed"
+      ],
       "lens": "50mm lens",
       "light": "one warm bulb above",
-      "motion": "bob"
+      "motion": "bob",
+      "facts": [
+        "الراجل فتح محفظته ودفع أكتر من اللي اتقال.",
+        "ساب الباقي على الطرابيزة من غير كلام."
+      ]
     },
     {
       "text": "والدكان لسه فاتح.",
@@ -56,7 +80,11 @@
       "scene": "the shop at night seen from the street, warm light in the window",
       "lens": "35mm lens",
       "light": "street lamp and shop light",
-      "motion": "push_out"
+      "motion": "push_out",
+      "facts": [
+        "الدكان لسه فاتح.",
+        "الدرس مش في الفلوس، الدرس في الشغل."
+      ]
     }
   ]
 }

@@ -889,6 +889,7 @@ SCHEMA = {
                 "properties": {
                     "text": {"type": "string", "minLength": 1},
                     "narration": {"type": "string"},
+                    "facts": {"type": "array", "items": {"type": "string"}},
                     "image": {"type": "string"},
                     "shot": {"type": "string", "enum": sorted(set(SHOT_MAP))},
                     "scene": {"type": "string"},
@@ -1025,6 +1026,13 @@ def validate(data, scenes):
                             f"{{\"text\": \"...\"}}.")
         if not isinstance(text, str) or not text.strip():
             raise BadScript(f"{where}: \"text\" فاضي. اكتب سطر التعليق، أو شيل المشهد.")
+        facts = sc.get("facts")
+        if facts is not None:
+            if not isinstance(facts, list) or not all(
+                    isinstance(x, str) and x.strip() for x in facts):
+                raise BadScript(f"{where}: \"facts\" لازم قائمة نصوص — كل عنصر "
+                                f"معلومة في الحكاية. ده مصدر الحكّاء: مش مسموح له "
+                                f"يقول معلومة مش مكتوبة هنا.")
         narr = sc.get("narration")
         if narr is not None and (not isinstance(narr, str) or not narr.strip()):
             raise BadScript(f"{where}: \"narration\" لازم نص فيه سطر الحكّاء، أو شيله. "

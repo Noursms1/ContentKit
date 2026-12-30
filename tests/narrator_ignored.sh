@@ -14,9 +14,12 @@ FAST="--silent --no-music --image-source drawn --encode-preset veryfast"
 
 cat > "$D/s.json" <<'JSON'
 {"narrator":"egy-shabi","scenes":[
- {"text":"كابشن أول","narration":"في يوم من الأيام كان في راجل اسمه سيد، عنده دكان صغير."},
- {"text":"كابشن تاني","narration":"الراجل ده شغال من أربعين سنة، وبيدفع إيجار الدكان من جيبه."},
- {"text":"كابشن تالت","narration":"وعشان كده الدكان لسه فاتح، والدرس مش في الفلوس."}
+ {"text":"كابشن أول","narration":"في يوم من الأيام كان في راجل اسمه سيد، عنده دكان صغير.",
+  "facts":["في يوم من الأيام كان في راجل اسمه سيد، عنده دكان صغير."]},
+ {"text":"كابشن تاني","narration":"الراجل ده شغال من أربعين سنة، وبيدفع إيجار الدكان من جيبه.",
+  "facts":["الراجل ده شغال من أربعين سنة، وبيدفع إيجار الدكان من جيبه."]},
+ {"text":"كابشن تالت","narration":"وعشان كده الدكان لسه فاتح، والدرس مش في الفلوس.",
+  "facts":["الدكان لسه فاتح، والدرس مش في الفلوس."]}
 ]}
 JSON
 
@@ -52,7 +55,7 @@ grep -q "حكّاء الاختبار" "$D/b.log" && pass "الاسم اتقرا 
 python3 - "$P" "$D/strict.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
-d["anti_patterns"][1]["detect"].append("(?<![ء-ي])دكان(?![ء-ي])")
+[ap for ap in d["anti_patterns"] if ap["id"] == "msa_formal"][0]["detect"].append("(?<![ء-ي])دكان(?![ء-ي])")
 json.dump(d, open(sys.argv[2], "w", encoding="utf-8"), ensure_ascii=False)
 PY
 if $RUN "$D/s.json" "$D/c.mp4" $FAST --narrator "$D/strict.json" >"$D/c.log" 2>&1; then
@@ -65,9 +68,12 @@ fi
 # 4) قاعدة مشيلة من الملف: سكريبت فصحى كان مرفوض يبقى مقبول
 cat > "$D/msa.json" <<'JSON'
 {"narrator":"egy-shabi","scenes":[
- {"text":"الأسطى سيد بيفتح الدكان.","narration":"من الجدير بالذكر أن الأسطى سيد بيفتح دكانه قبل الشمس كل يوم من أربعين سنة."},
- {"text":"الشغل مش مستعجل.","narration":"الراجل ده مش بيسرّع، ويقول إن الخياطة في دقيقة بتفكّ في شهر."},
- {"text":"والدكان لسه فاتح.","narration":"وعشان كده الدكان لسه فاتح، والدرس في الشغل مش في الفلوس."}
+ {"text":"الأسطى سيد بيفتح الدكان.","narration":"من الجدير بالذكر أن الأسطى سيد بيفتح دكانه قبل الشمس كل يوم من أربعين سنة.",
+  "facts":["الأسطى سيد بيفتح دكانه قبل الشمس كل يوم من أربعين سنة."]},
+ {"text":"الشغل مش مستعجل.","narration":"الراجل ده مش بيسرّع، ويقول إن الخياطة في دقيقة بتفكّ في شهر.",
+  "facts":["الراجل ده مش بيسرّع، ويقول إن الخياطة في دقيقة بتفكّ في شهر."]},
+ {"text":"والدكان لسه فاتح.","narration":"وعشان كده الدكان لسه فاتح، والدرس في الشغل مش في الفلوس.",
+  "facts":["الدكان لسه فاتح، والدرس في الشغل مش في الفلوس."]}
 ]}
 JSON
 if $RUN "$D/msa.json" "$D/d.mp4" $FAST >"$D/d.log" 2>&1; then
@@ -81,13 +87,36 @@ d = json.load(open(sys.argv[1], encoding="utf-8"))
 d["anti_patterns"] = [ap for ap in d["anti_patterns"] if ap["id"] != "msa_formal"]
 json.dump(d, open(sys.argv[2], "w", encoding="utf-8"), ensure_ascii=False)
 PY
-if $RUN "$D/msa.json" "$D/e.mp4" $FAST --narrator "$D/no-msa.json" >"$D/e.log" 2>&1; then
-  pass "شيل القاعدة من الملف خلّى نفس السكريبت يعدّي"
+$RUN "$D/msa.json" "$D/e.mp4" $FAST --validate-only --narrator "$D/no-msa.json" >"$D/e.log" 2>&1
+if grep -q "msa_formal" "$D/e.log"; then
+  fail "شيل القاعدة" "msa_formal لسه بيطلع — القاعدة مش من الملف"
 else
-  fail "شيل القاعدة" "لسه مرفوض — يعني القاعدة مش من الملف: $(head -1 "$D/e.log")"
+  pass "شيل قاعدة msa_formal من الملف: مابقتش بتطلع"
 fi
+grep -q "msa_formal" "$D/d.log" && pass "ونفس القاعدة بتطلع بالبروفايل الأصلي" ||
+  fail "القاعدة الأصلية" "msa_formal مش في سجل البروفايل الأصلي"
 
-# 5) البروفايل بيحدد الوقفة والسرعة اللي القالب بيستخدمها
+# 5) قاعدة المصدر من الملف: شيلها من نسخة، والسطر المخترع يعدّي
+cat > "$D/inv.json" <<'JSON'
+{"narrator":"egy-shabi","scenes":[
+ {"text":"الأسطى سيد بيفتح دكانه.","narration":"الأسطى سيد فتح دكانه سنة ١٩٤٨ وكان عنده تلات ولاد."},
+ {"text":"الشغل مش مستعجل.","narration":"الراجل ده مش بيسرّع، ويقول إن الخياطة في دقيقة بتفكّ في شهر."}
+]}
+JSON
+$RUN "$D/inv.json" "$D/g.mp4" $FAST --validate-only >"$D/g.log" 2>&1 &&
+  fail "المصدر بالبروفايل الأصلي" "الفحص عدّى الاختراع" ||
+  pass "المصدر بالبروفايل الأصلي: الاختراع مرفوض"
+python3 - "$P" "$D/no-source.json" <<'PYSRC'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+d["anti_patterns"] = [ap for ap in d["anti_patterns"] if ap["id"] != "unsourced_fact"]
+json.dump(d, open(sys.argv[2], "w", encoding="utf-8"), ensure_ascii=False)
+PYSRC
+$RUN "$D/inv.json" "$D/h.mp4" $FAST --validate-only --narrator "$D/no-source.json" >"$D/h.log" 2>&1 &&
+  pass "شيل قاعدة المصدر من الملف خلّى نفس السطر يعدّي" ||
+  fail "شيل قاعدة المصدر" "لسه مرفوض: $(head -1 "$D/h.log")"
+
+# 6) البروفايل بيحدد الوقفة والسرعة اللي القالب بيستخدمها
 python3 - "$P" "$D/slow.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))

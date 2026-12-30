@@ -113,9 +113,15 @@ def load_profile(name_or_path):
             if not isinstance(ap.get("min_new_content_words", 1), int):
                 raise BadProfile(f'البروفايل {path.name}: "{ap["id"]}": '
                                  f"min_new_content_words لازم رقم صحيح.")
+        elif kind == "source":
+            fields = ap.get("fields", ["facts", "scene"])
+            if not isinstance(fields, list) or not fields or \
+                    not all(isinstance(f, str) and f for f in fields):
+                raise BadProfile(f'البروفايل {path.name}: "{ap["id"]}": '
+                                 f'"fields" لازم قائمة أسماء حقول في المشهد.')
         else:
             raise BadProfile(f'البروفايل {path.name}: النمط "{ap["id"]}" نوعه '
-                             f'"{kind}" مش معروف (regex أو advance).')
+                             f'"{kind}" مش معروف (regex أو advance أو source).')
     if not isinstance(data["boundaries"], list) or not data["boundaries"]:
         raise BadProfile(f"البروفايل {path.name}: \"boundaries\" لازم قائمة — الحدود "
                          f"جزء من البروفايل مش حاشية.")
@@ -136,10 +142,47 @@ def words_of(text):
     return WORD_RE.findall(str(text or ""))
 
 
+def _cmp(word):
+    """تطبيع للمقارنة: شيل «ال» التعريف.
+
+    «و»/«ف» مش بتتشال هنا: «ولاد» لو اتشالت منها الواو تبقى «لاد» وتتحسب كلمة
+    جديدة، وده غلط في الاتجاه التاني. الواو بتتشال وقت المقارنة بس، ولما يكون
+    الباقي موجود فعلًا في النص اللي بنقارن بيه — شوف _matches.
+    """
+    w = _norm(word)
+    if len(w) > 3 and w.startswith("ال"):
+        w = w[2:]
+    return w
+
+
+def _matches(word, reference):
+    """هل الكلمة موجودة في المرجع، مع اعتبار «و»/«ف» الملزوقة في الأول؟
+
+    «وزيادة» بتتحسب تكرار لـ«زيادة» لو «زيادة» موجودة في المرجع، و«ولاد»
+    مابتتحولش لـ«لاد» لأن «لاد» مش موجودة.
+    """
+    if word in reference or _cmp(word) in reference:
+        return True
+    if len(word) > 3 and word[0] in "وف":
+        rest = word[1:]
+        if rest in reference or _cmp(rest) in reference:
+            return True
+    return False
+
+
 def content_words(text, stopwords):
-    """كلمات فيها معنى: من غير أدوات الربط، ومطبوعة للتجميع."""
-    stop = {_norm(w) for w in stopwords}
-    return [_norm(w) for w in words_of(text) if len(_norm(w)) > 1 and _norm(w) not in stop]
+    """كلمات فيها معنى: من غير أدوات الربط، ومطبوعة للتجميع والمقارنة."""
+    stop = {_cmp(w) for w in stopwords}
+    out = []
+    for w in words_of(text):
+        c = _cmp(w)
+        if len(c) <= 1 or c in stop:
+            continue
+        # «وعشان» و«وبعد»: واو ملزوقة على أداة ربط، مش كلمة معنى
+        if len(c) > 3 and c[0] in "وف" and _cmp(c[1:]) in stop:
+            continue
+        out.append(c)
+    return out
 
 
 def spoken_line(scene, profile=None):
@@ -245,8 +288,8 @@ def _advance_findings(profile, ap, scene, index):
                 caption)]
         return []
     stop = _stopwords(profile)
-    new = [w for w in content_words(narration, stop)
-           if w not in set(content_words(caption, stop))]
+    ref = set(content_words(caption, stop))
+    new = [w for w in content_words(narration, stop) if not _matches(w, ref)]
     need = int(ap.get("min_new_content_words", 2))
     if len(new) < need:
         return [_finding(
@@ -258,6 +301,42 @@ def _advance_findings(profile, ap, scene, index):
     return []
 
 
+def _scene_sources(scene, fields):
+    """نص المصادر المعلنة للمشهد: قائمة facts، أو وصف المشهد، أو غيرهما."""
+    parts = []
+    for f in fields:
+        v = (scene or {}).get(f)
+        if isinstance(v, list):
+            parts.extend(str(x) for x in v if str(x).strip())
+        elif isinstance(v, str) and v.strip():
+            parts.append(v)
+    return " ".join(parts)
+
+
+def _source_findings(profile, ap, scene, index):
+    """كل معلومة جديدة في السطر لازم يكون لها مصدر في المشهد."""
+    narration = str((scene or {}).get("narration") or "").strip()
+    if not narration:
+        return []
+    stop = _stopwords(profile)
+    caption = str((scene or {}).get("text") or "")
+    ref = set(content_words(caption, stop))
+    new = [w for w in content_words(narration, stop) if not _matches(w, ref)]
+    have = set(content_words(_scene_sources(scene, ap.get("fields")
+                                           or ["facts", "scene"]), stop))
+    missing = []
+    for w in new:
+        if not _matches(w, have) and w not in missing:
+            missing.append(w)
+    if not missing:
+        return []
+    return [_finding(
+        ap["id"], ap.get("level", "error"), index,
+        (ap.get("message") or "السطر فيه معلومة مالهاش مصدر في السكربت.")
+        + f" (بلا مصدر: {'، '.join(missing)})",
+        "، ".join(missing))]
+
+
 def check_script(profile, scenes):
     """كل المشاهد: السطور + قاعدة التقدّم + البداية والنهاية."""
     findings = []
@@ -266,6 +345,8 @@ def check_script(profile, scenes):
         for ap, kind, _ in _compiled(profile):
             if kind == "advance":
                 findings.extend(_advance_findings(profile, ap, sc, i))
+            elif kind == "source":
+                findings.extend(_source_findings(profile, ap, sc, i))
     exp = profile["expression"]
     if scenes:
         first = spoken_line(scenes[0], profile)
@@ -301,8 +382,8 @@ def report(profile, scenes):
     for i, sc in enumerate(scenes, 1):
         cap = caption_line(sc, profile)
         spk = spoken_line(sc, profile)
-        new = [w for w in content_words(spk, stop)
-               if w not in set(content_words(cap, stop))]
+        ref = set(content_words(cap, stop))
+        new = [w for w in content_words(spk, stop) if not _matches(w, ref)]
         mine = [f for f in findings if f.get("scene") == i]
         errs = sum(1 for f in mine if f["level"] == "error")
         lines.append(f"   مشهد {i}: {len(words_of(spk))} كلمة · "
