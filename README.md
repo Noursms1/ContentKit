@@ -73,6 +73,8 @@ cd templates/explainer_ar
 | الحقل | معناه |
 |---|---|
 | `text` | سطر التعليق والترجمة (مطلوب في كل مشهد) |
+| `narration` | سطر الحكّاء اللي بيتقال بصوت، مختلف عن الكابشن (محتاج `narrator`) |
+| `narrator` | بروفايل الحكّاء: `egy-shabi` أو مسار ملف JSON |
 | `image` | صورة عندك، المسار نسبي لملف السكريبت |
 | `shot` / `scene` / `lens` / `light` | وصف سينمائي، والقالب يولّد الصورة |
 | `image_prompt` | برومبت جاهز بدل الحقول اللي فوق |
@@ -83,6 +85,20 @@ cd templates/explainer_ar
 
 **مهم:** لو المشهد مفيهوش ناس، اكتب النفي صريح في آخر البرومبت:
 `no people, no faces, no figures`. من غير كده الخدمة بترجع وش بشري في مشهد زجاج أو مرايا.
+
+## الحكّاء: التعليق مش قراءة كابشن
+
+لو المشهد فيه `narration`، ده اللي بيتقال بصوت، و`text` بيفضل كابشن قصير على
+الشاشة. البروفايل (`templates/explainer_ar/profiles/`) هو اللي بيحكم: إيقاع
+السطر، المفردات، والأنماط المرفوضة (فصحى، حشو، كلام عن الصورة، تعليق بيقرا
+الكابشن). القالب بيقف قبل الرندر لو سطر كسر قاعدة.
+
+```bash
+python3 tools/narrator.py check script.json --profile egy-shabi
+./run.sh samples/script_narrator.json out.mp4 --tts --narrator egy-shabi
+```
+
+التفاصيل: [docs/التعليق-الصوتي.md](docs/التعليق-الصوتي.md).
 
 ## الأوامر
 
@@ -101,6 +117,8 @@ cd templates/explainer_ar
 | `--lexicon PATH` | قاموس تشكيل للتعليق الصوتي |
 | `--tashkeel auto` | تشكيل تلقائي للتعليق بمكتبة CATT (تثبيت اختياري: `pip install catt-tashkeel`) |
 | `--tashkeel-report` | تقرير تغطية التشكيل، من غير رندر |
+| `--narrator NAME\|PATH` | بروفايل الحكّاء: التعليق يبقى غير الكابشن، بقواعد من ملف |
+| `--narrator-report` | تقرير البروفايل على السكريبت (مخالفات + حدود)، من غير رندر |
 | `--schema` | مخطط السكريبت JSON |
 | `--format 9:16\|4:5\|1:1\|16:9` | مقاس الفيديو |
 | `--theme NAME\|PATH` | ثيم بالاسم (`night`, `paper`) أو ملف JSON |

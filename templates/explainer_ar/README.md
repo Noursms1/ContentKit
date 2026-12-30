@@ -26,6 +26,9 @@
 ]}
 ```
 
+فيه حقلين اختياريين للتعليق: `narrator` (اسم بروفايل الحكّاء) و`narration` (السطر
+اللي بيتقال، غير الكابشن). شوف `samples/script_narrator.json` و`profiles/README.md`.
+
 مسار الصورة نسبي لملف السكريبت. صور الأمثلة موجودة في `samples/` وبتتولد بأمر
 `bash samples/make_images.sh` (من صنعنا، بالـFFmpeg بس).
 

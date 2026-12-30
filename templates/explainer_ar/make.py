@@ -86,6 +86,11 @@ try:
     import tashkeel
 except ImportError:            # لو المستودع اتنقل من غير tools/
     tashkeel = None
+# بروفايل الحكّاء: DNA التعبير كبيانات (tools/narrator.py + profiles/*.json)
+try:
+    import narrator
+except ImportError:
+    narrator = None
 SUB_FAMILY = "sans-serif"     # بتتحدد من خطوط الجهاز في main()
 # ===== الثيمات =====
 # كل حاجة بتبان في الكادر بتيجي من هنا: الألوان، الخط، الشعار، وحجم ومكان الترجمة.
@@ -803,17 +808,17 @@ def srt_time(x):
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def write_srt(path, scenes, starts, durs):
+def write_srt(path, texts, starts, durs):
     """ملف ترجمة .srt بنفس توقيتات الترجمة المحروقة بالظبط.
 
     التوقيت جاي من مدة كل مقطع صوتي الحقيقية بعد القص، مش من تقدير، عشان
     الترجمة تفضل متطابقة مع الكلام حتى لو المشهد خد وقفة زيادة.
     """
     cues = []
-    for i, sc in enumerate(scenes):
+    for i, line in enumerate(texts):
         t0 = starts[i]
         t1 = t0 + max(durs[i], 0.5)
-        cues.append(f"{i + 1}\n{srt_time(t0)} --> {srt_time(t1)}\n{sc['text'].strip()}\n")
+        cues.append(f"{i + 1}\n{srt_time(t0)} --> {srt_time(t1)}\n{str(line).strip()}\n")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # UTF-8 من غير BOM: libass وVLC وYouTube بيفهموه، والـBOM بيطلع مربع في الأول
@@ -874,6 +879,7 @@ SCHEMA = {
         "format": {"type": "string", "enum": list(FORMATS)},
         "theme": {"type": ["string", "object"]},
         "characters": {"type": "object"},
+        "narrator": {"type": "string"},
         "scenes": {
             "type": "array",
             "minItems": 1,
@@ -882,6 +888,7 @@ SCHEMA = {
                 "required": ["text"],
                 "properties": {
                     "text": {"type": "string", "minLength": 1},
+                    "narration": {"type": "string"},
                     "image": {"type": "string"},
                     "shot": {"type": "string", "enum": sorted(set(SHOT_MAP))},
                     "scene": {"type": "string"},
@@ -1018,6 +1025,11 @@ def validate(data, scenes):
                             f"{{\"text\": \"...\"}}.")
         if not isinstance(text, str) or not text.strip():
             raise BadScript(f"{where}: \"text\" فاضي. اكتب سطر التعليق، أو شيل المشهد.")
+        narr = sc.get("narration")
+        if narr is not None and (not isinstance(narr, str) or not narr.strip()):
+            raise BadScript(f"{where}: \"narration\" لازم نص فيه سطر الحكّاء، أو شيله. "
+                            f"سيب \"text\" كابشن قصير، وحط التعليق الطويل في "
+                            f"\"narration\".")
         shot = str(sc.get("shot") or "").strip()
         if shot and shot.lower() not in SHOT_MAP:
             raise BadScript(f"{where}: نوع اللقطة \"{shot}\" مش معروف.\n"
@@ -1060,6 +1072,42 @@ def check_audio_dir(a, total):
                             f"   سمّي التسجيلات s01.wav وs02.wav … بنفس ترتيب المشاهد.")
 
 
+def load_narrator(a, data, scenes):
+    """بيحمّل بروفايل الحكّاء، ويفحص كل سطر قبل أي رندر.
+
+    البروفايل ملف JSON (templates/explainer_ar/profiles/) وبيتحدد من --narrator
+    أو من "narrator" جوّه السكريبت. الأخطاء بتوقف الرندر، والتنبيهات بتتطبع.
+    """
+    name = (a.narrator or "").strip() or str(data.get("narrator") or "").strip()
+    if name.lower() in ("", "off", "none", "no"):
+        if a.narrator_report:
+            raise BadScript("--narrator-report محتاج بروفايل: --narrator egy-shabi")
+        return None, []
+    if narrator is None:
+        raise BadScript("موديول بروفايل الحكّاء مش موجود: tools/narrator.py")
+    try:
+        profile = narrator.load_profile(name)
+    except narrator.BadProfile as e:
+        raise BadScript(str(e))
+    print(f"   الحكّاء: {profile['name']} ({profile['id']}) · "
+          f"{profile.get('register', '')}")
+    findings = narrator.check_script(profile, scenes)
+    for f in findings:
+        tag = "خطأ" if f["level"] == "error" else "تنبيه"
+        print(f"   {tag} · مشهد {f.get('scene', '-')} · {f['rule']}: {f['message']}")
+    errs = [f for f in findings if f["level"] == "error"]
+    if errs and not a.narrator_report:
+        first = errs[0]
+        raise BadScript(
+            f"التعليق مش مطابق لبروفايل الحكّاء \"{profile['id']}\": "
+            f"{len(errs)} سطر مرفوض.\n"
+            f"   أول واحد — مشهد {first.get('scene', '-')} ({first['rule']}): "
+            f"{first['message']}\n"
+            f"   التقرير كامل:  python3 tools/narrator.py check <السكريبت> "
+            f"--profile {profile['id']}")
+    return profile, findings
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="سكريبت JSON أو ملف نص -> فيديو عمودي بترجمة عربية.")
@@ -1071,11 +1119,20 @@ def main():
                     help="مجلد فيه s01.wav, s02.wav ... بدل التوليد")
     ap.add_argument("--tts", action="store_true",
                     help="يولّد التعليق الصوتي من نص المشاهد")
-    ap.add_argument("--voice", default=DEFAULT_VOICE, help="صوت التعليق (افتراضي مصري)")
-    ap.add_argument("--rate", default="+8%", help="سرعة التعليق")
+    ap.add_argument("--voice", default=None,
+                    help=f"صوت التعليق (افتراضي {DEFAULT_VOICE}، أو صوت البروفايل)")
+    ap.add_argument("--rate", default=None,
+                    help="سرعة التعليق (افتراضي +8%، أو سرعة البروفايل)")
     ap.add_argument("--silent", action="store_true",
                     help="فيديو من غير صوت (افتراضي لو مفيش --tts ولا --audio-dir)")
-    ap.add_argument("--gap", type=float, default=0.35)
+    ap.add_argument("--gap", type=float, default=None,
+                    help="الوقفة بين المشاهد بالثواني (افتراضي ٠.٣٥، أو وقفة البروفايل)")
+    ap.add_argument("--narrator", default=None,
+                    help="بروفايل الحكّاء: اسم في templates/explainer_ar/profiles "
+                         "أو مسار JSON، أو off. افتراضيًا بياخده من \"narrator\" "
+                         "جوّه السكريبت.")
+    ap.add_argument("--narrator-report", action="store_true",
+                    help="يطبع تقرير البروفايل على السكريبت وينتهي، من غير رندر")
     ap.add_argument("--music", default="auto",
                     help="موسيقى خلفية: auto (افتراضي) أو calm/warm/pulse أو مسار ملف، "
                          "أو none")
@@ -1156,6 +1213,35 @@ def main():
     W, H, IMG_W, IMG_H = FORMATS[fmt]
     scenes = data.get("scenes")
     registry = validate(data, scenes)
+    profile, _findings = load_narrator(a, data, scenes)
+    if profile is None and any(str(sc.get("narration") or "").strip() for sc in scenes):
+        raise BadScript("السكريبت فيه \"narration\" ومفيش بروفايل حكّاء.\n"
+                        "   حدّد واحد: --narrator egy-shabi، أو \"narrator\" "
+                        "جوّه السكريبت، أو شيل \"narration\".")
+
+    def spoken(sc):
+        """السطر اللي بيتقال بصوت: narration لو موجود، وإلا الكابشن."""
+        if narrator and profile:
+            return narrator.spoken_line(sc, profile)
+        return str(sc.get("text") or "").strip()
+
+    # الكابشن اللي بيتحرق على الفيديو (البروفايل بيحدد مصدره)
+    caps = [narrator.caption_line(sc, profile) if (narrator and profile)
+            else str(sc.get("text") or "").strip() for sc in scenes]
+    # القيم الافتراضية: من البروفايل لو موجود، وإلا القديمة
+    exp = (profile or {}).get("expression", {})
+    voice_cfg = exp.get("voice", {}) or {}
+    a.voice = a.voice or voice_cfg.get("preferred") or DEFAULT_VOICE
+    a.rate = a.rate or voice_cfg.get("rate") or "+8%"
+    if a.gap is None:
+        a.gap = (float(voice_cfg.get("pause_between_scenes", 0.35)) if profile
+                 else 0.35)
+    if profile and voice_cfg.get("allowed") and a.voice not in voice_cfg["allowed"]:
+        print(f"   تنبيه: الصوت {a.voice} مش من أصوات البروفايل "
+              f"({', '.join(voice_cfg['allowed'])}) — الجرس هيتغير.")
+    if profile and a.narrator_report:
+        print(narrator.report(profile, scenes))
+        return
     if a.silent and (a.tts or a.audio_dir):
         raise BadScript("--silent مابيتفعش مع --tts أو --audio-dir: اختار واحد.\n"
                         "   --silent = فيديو من غير صوت، --tts = تعليق من النص، "
@@ -1204,18 +1290,17 @@ def main():
     if a.tashkeel_report:
         print(f"تقرير التشكيل{f' (القاموس: {lex_from})' if lex_from else ''}:")
         for i, sc in enumerate(scenes, 1):
-            cov = tashkeel.coverage(str(sc.get("text", "")))
+            cov = tashkeel.coverage(spoken(sc))
             print(f"   مشهد {i}: {cov['percent']:.0f}% "
                   f"({cov['vocalised']}/{cov['total']})")
-        print(tashkeel.report("\n".join(str(sc.get("text", "")) for sc in scenes),
-                              lexicon))
+        print(tashkeel.report("\n".join(spoken(sc) for sc in scenes), lexicon))
         return
 
     if a.validate_only:
         errs = schema_check(data)
         if errs:
             raise BadScript("السكريبت فيه مشاكل:\n   " + "\n   ".join(errs))
-        words = sum(len(str(sc.get("text", "")).split()) for sc in scenes)
+        words = sum(len(spoken(sc).split()) for sc in scenes)
         est = words / 2.6 + 0.6 * len(scenes) + 0.35 * max(0, len(scenes) - 1)
         print("السكريبت سليم ✓")
         print(f"   مشاهد: {len(scenes)} · كلمات: {words} · مدة تقديرية: {est:.1f} ث")
@@ -1225,6 +1310,9 @@ def main():
               f"{sum(1 for sc in scenes if has_cinematic(sc))} من وصف سينمائي")
         print(f"   مزوّد الصور: {provider_of(a)} · موسيقى: "
               f"{'مفيش' if a.no_music else (a.music or 'auto')}")
+        if profile:
+            print(f"   الحكّاء: {profile['id']} · صوت {a.voice} · سرعة {a.rate} · "
+                  f"وقفة {a.gap:.2f}s")
         return
     music = resolve_music(a)
 
@@ -1282,8 +1370,9 @@ def main():
                                               for t0, t1, t in ws]
             elif a.tts and not a.silent:
                 raw = work / f"s{i:02d}.raw.wav"
-                tts_text, n_lex = (tashkeel.apply_lexicon(sc["text"], lexicon)
-                                   if tashkeel else (sc["text"], 0))
+                line = spoken(sc)
+                tts_text, n_lex = (tashkeel.apply_lexicon(line, lexicon)
+                                   if tashkeel else (line, 0))
                 if n_lex:
                     lex_hits[0] += n_lex
                 if a.tashkeel == "auto" and not a.silent:
@@ -1310,7 +1399,7 @@ def main():
                     else:
                         print(f"   مشهد {i:02d}: مفيش توقيتات كلمات، الترجمة عادية")
             else:
-                secs = max(1.5, len(sc["text"].split()) / 2.6 + 0.6)
+                secs = max(1.5, len(spoken(sc).split()) / 2.6 + 0.6)
                 sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
                     f"anullsrc=r=48000:cl=mono:d={secs:.2f}", w])
             wavs.append(w)
@@ -1354,7 +1443,7 @@ def main():
         total_len = t
 
         if srt_out:
-            write_srt(srt_out, scenes, starts, scene_dur)
+            write_srt(srt_out, caps, starts, scene_dur)
 
         if auto_hits[0]:
             print(f"   تشكيل تلقائي (CATT): {auto_hits[0]} مشهد اتشكّل قبل التعليق")
@@ -1475,7 +1564,7 @@ def main():
                 ass.append(f"Dialogue: 0,{ass_time(a0)},{ass_time(b0)},Karaoke,,0,0,0,,{body}")
             else:
                 ass.append(f"Dialogue: 0,{ass_time(starts[i])},"
-                           f"{ass_time(starts[i] + scene_dur[i])},Default,,0,0,0,,{sc['text']}")
+                           f"{ass_time(starts[i] + scene_dur[i])},Default,,0,0,0,,{caps[i]}")
         (work / "subs.ass").write_text("\n".join(ass), encoding="utf-8")
 
         if SUB_FAMILY == "sans-serif":
