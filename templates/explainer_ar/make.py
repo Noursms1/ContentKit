@@ -478,20 +478,60 @@ SHOT_MAP = {
 }
 
 
+# ===== قوالب الوصف (بديل محرّكات Craiyon) =====
+# كل قالب: كلمات نمط بالإنجليزي + كلمات تتحاشى. الملف جنب make.py نفسه،
+# مش جنب سكريبت المستخدم (SCRIPT_DIR بيتحدد في main من مسار السكريبت).
+STYLES_PATH = Path(__file__).resolve().parent / "styles.json"
+
+
+def load_styles():
+    if not STYLES_PATH.exists():
+        return {}
+    try:
+        data = json.loads(STYLES_PATH.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise BadScript(f"styles.json مش JSON صالح: {e}")
+    return data.get("templates") or {}
+
+
+def pick_style(a, sc, styles):
+    """القالب: من المشهد، وإلا من السكريبت، وإلا من --template."""
+    name = (sc.get("template") or getattr(a, "_script_template", None)
+            or a.template or "").strip().lower()
+    if not name or name in ("none", "off"):
+        return None
+    if name not in styles:
+        raise BadScript(f'قالب "{name}" مش موجود. المتاح: {", ".join(sorted(styles))}')
+    st = dict(styles[name])
+    st["name"] = name
+    return st
+
+
+def negative_of(sc, a, style):
+    """كلمات تتحاشى: المشهد، ثم السكريبت، ثم القالب، ثم --negative."""
+    bits = [sc.get("negative"), getattr(a, "_script_negative", None),
+            (style or {}).get("negative"), a.negative]
+    return ", ".join(str(b).strip() for b in bits if b and str(b).strip())
+
+
 def has_cinematic(sc):
     return any(sc.get(k) for k in ("shot", "scene", "characters", "image_prompt"))
 
 
-def build_image_prompt(sc, number_style="center", registry=None):
+def build_image_prompt(sc, number_style="center", registry=None, style=None):
     """وصف سينمائي من حقول المشهد: نوع اللقطة + المشهد + الشخصيات + العدسة + الإضاءة.
 
     شرط التركيب (الموضوع في التلت العلوي) بيتحط بس مع الرقم الكبير في النص،
     لأنه هو اللي بياكل نص الكادر. مع الرقم الصغير في الركن الكادر كله حر.
     """
+    style_words = (style or {}).get("prompt") or ""
     if sc.get("image_prompt"):
-        return sc["image_prompt"]
+        base = sc["image_prompt"]
+        return f"{style_words}, {base}" if style_words else base
     shot = str(sc.get("shot") or "").strip()
     parts = [SHOT_MAP.get(shot.lower(), shot) or "medium shot"]
+    if style_words:
+        parts.append(style_words)
     if sc.get("scene"):
         parts.append(str(sc["scene"]))
     chars = []
@@ -644,16 +684,59 @@ def ai_fetch(prompt, seed, max_wait, provider="pollinations"):
     return None, why
 
 
+def _resolve_variants(sc, idx, a, cache, manifest, prompt, seed, batch, provider, first):
+    """أكتر من صورة لنفس المشهد ببذور مختلفة. بترجع أول واحدة للتجميع."""
+    files = []
+    for vi in range(batch):
+        vseed = seed + vi * 1000
+        h = hashlib.sha1(f"{prompt}|seed={vseed}|{IMG_W}x{IMG_H}".encode("utf-8")).hexdigest()[:10]
+        f = cache / f"{h}.jpg"
+        if f.exists() and f.stat().st_size > 8000:
+            files.append((f, vseed, "cached"))
+            continue
+        print(f"   مشهد {idx:02d}: نسخة {vi + 1}/{batch}…")
+        data, info = ai_fetch(prompt, vseed, a.image_max_wait, provider)
+        if not data:
+            print(f"   مشهد {idx:02d}: نسخة {vi + 1} فشلت ({info})")
+            continue
+        if data[:3] == b"\xff\xd8\xff":
+            f.write_bytes(data)
+        else:
+            raw = cache / f"{h}.raw"
+            raw.write_bytes(data)
+            to_jpeg(raw, f)
+            raw.unlink(missing_ok=True)
+        files.append((f, vseed, info))
+    if not files:
+        manifest[str(idx)] = {"file": None, "prompt": prompt, "error": "كل النسخ فشلت",
+                              "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        _save_manifest(cache, manifest)
+        return scene_image(sc)
+    manifest[str(idx)] = {"file": files[0][0].name, "prompt": prompt,
+                          "variants": [{"file": f.name, "seed": sd, "src": str(src)[:200]}
+                                       for f, sd, src in files],
+                          "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    _save_manifest(cache, manifest)
+    print(f"   مشهد {idx:02d}: {len(files)} نسخة")
+    return files[0][0]
+
+
 def _save_manifest(cache, manifest):
     (cache / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def resolve_image(sc, idx, a, cache, manifest, registry=None, provider="pollinations"):
+def resolve_image(sc, idx, a, cache, manifest, registry=None, provider="pollinations",
+                  styles=None):
     """صورة المشهد: من الخدمة (بالكاش) وإلا صورة المشهد وإلا الوضع المرسوم."""
     style = sc.get("number_style", a.number_style)
     registry = registry or {}
-    prompt = build_image_prompt(sc, style, registry) if has_cinematic(sc) else ""
+    tpl = pick_style(a, sc, styles or {})
+    prompt = build_image_prompt(sc, style, registry, tpl) if has_cinematic(sc) else ""
+    neg = negative_of(sc, a, tpl)
+    if prompt and neg:
+        # مفيش حقل negative في المزوّدين الحاليين، فالكلام بيتحط في الوصف نفسه
+        prompt = f"{prompt}, avoid: {neg}"
     if a.image_source == "drawn" or not prompt or provider == "none":
         return scene_image(sc)
     seed = (a.image_seed or 1000) + idx
@@ -666,9 +749,12 @@ def resolve_image(sc, idx, a, cache, manifest, registry=None, provider="pollinat
     # البذرة جزء من البصمة: لو غيّرت --image-seed لازم تتولد صورة جديدة
     h = hashlib.sha1(f"{prompt}|seed={seed}|{IMG_W}x{IMG_H}".encode("utf-8")).hexdigest()[:10]
     f = cache / f"{h}.jpg"      # الاسم بالبصمة بس: ترتيب المشاهد مابيبوّظش الكاش
-    if f.exists() and f.stat().st_size > 8000:
+    batch = max(1, min(4, int(getattr(a, "batch", 1) or 1)))
+    if f.exists() and f.stat().st_size > 8000 and batch == 1:
         print(f"   مشهد {idx:02d}: صورة محفوظة {f.name}")
         return f
+    if batch > 1:
+        return _resolve_variants(sc, idx, a, cache, manifest, prompt, seed, batch, provider, f)
     print(f"   مشهد {idx:02d}: بنولّد صورة… ({a.image_source})")
     data, info = ai_fetch(prompt, seed, a.image_max_wait, provider)
     if data:
@@ -874,6 +960,9 @@ SCHEMA = {
         "format": {"type": "string", "enum": list(FORMATS)},
         "theme": {"type": ["string", "object"]},
         "characters": {"type": "object"},
+        "template": {"type": "string"},
+        "negative": {"type": "string"},
+        "batch": {"type": "integer"},
         "scenes": {
             "type": "array",
             "minItems": 1,
@@ -893,6 +982,8 @@ SCHEMA = {
                     "motion": {"type": "string", "enum": sorted(MOTIONS)},
                     "number_style": {"type": "string", "enum": ["center", "corner"]},
                     "crop_top": {"type": "number"},
+                    "negative": {"type": "string"},
+                    "template": {"type": "string"},
                 },
             },
         },
@@ -1094,6 +1185,12 @@ def main():
                     help="مجلد كاش الصور (افتراضي: assets/images جنب السكريبت)")
     ap.add_argument("--image-max-wait", type=float, default=180,
                     help="أقصى انتظار لخدمة الصور قبل الرجوع للرسم")
+    ap.add_argument("--template", default=None,
+                    help="قالب وصف (anime، logo، poster…). شوف styles.json")
+    ap.add_argument("--negative", default=None,
+                    help="كلمات تتحاشى في الصورة (بتتحول لنص جوّه الوصف)")
+    ap.add_argument("--batch", type=int, default=1,
+                    help="عدد نسخ الصورة لكل مشهد (1-4). التجميع بياخد الأولى")
     ap.add_argument("--image-seed", type=int, default=None,
                     help="بذرة التوليد (نفس البذرة = صورة قريبة)")
     ap.add_argument("--encode-preset", default="medium",
@@ -1242,7 +1339,12 @@ def main():
     if provider != "pollinations" or a.image_provider:
         print(f"   مزوّد الصور: {provider}")
     print(f"0/4 صور {len(scenes)} مشهد (المصدر: {a.image_source})")
-    images = [resolve_image(sc, i, a, cache, manifest, registry, provider)
+    styles = load_styles()
+    a._script_template = data.get("template") if isinstance(data, dict) else None
+    a._script_negative = data.get("negative") if isinstance(data, dict) else None
+    if a.batch and not 1 <= a.batch <= 4:
+        sys.exit("--batch من 1 لـ4")
+    images = [resolve_image(sc, i, a, cache, manifest, registry, provider, styles)
               for i, sc in enumerate(scenes, 1)]
     made = sum(1 for k in manifest if manifest[k].get("file"))
     print(f"   صور من الخدمة: {made}/{len(scenes)}  (الكاش: {cache})")

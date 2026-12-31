@@ -11,3 +11,6 @@ __pycache__/
 .venv/
 .venv-tts/
 assets/
+
+# موديلات بتنزّل محليًا (مش في المستودع)
+models/

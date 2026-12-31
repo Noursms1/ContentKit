@@ -1,0 +1,106 @@
+{
+  "_comment": "قوالب وصف: بديل محرّكات Craiyon. كل قالب كلمات نمط بالإنجليزي + كلمات تتحاشى. الاستخدام: --template anime، أو \"template\" في السكريبت أو في المشهد.",
+  "version": 1,
+  "templates": {
+    "image": {
+      "label": "صورة عامة",
+      "prompt": "high quality image, clear subject, natural composition",
+      "negative": "blurry, low quality, watermark, text"
+    },
+    "photo": {
+      "label": "فوتوغرافي",
+      "prompt": "photograph, 35mm film, natural light, realistic skin texture, shallow depth of field",
+      "negative": "illustration, painting, cartoon, cgi, watermark"
+    },
+    "anime": {
+      "label": "أنمي",
+      "prompt": "anime style, clean lineart, cel shading, expressive eyes, vivid colours",
+      "negative": "photo, photorealistic, 3d render, watermark"
+    },
+    "logo": {
+      "label": "لوجو",
+      "prompt": "flat vector logo, simple geometric shapes, bold silhouette, centred, solid background, no photographic detail",
+      "negative": "photo, texture, clutter, gradient noise, small text, watermark"
+    },
+    "coloring-page": {
+      "label": "صفحة تلوين",
+      "prompt": "black line art on white background, thick clean outlines, no shading, no grey, no colour",
+      "negative": "colour, shading, grey, photo, texture, watermark"
+    },
+    "cartoon": {
+      "label": "كرتون",
+      "prompt": "cartoon style, thick outlines, flat colours, exaggerated features, friendly shapes",
+      "negative": "photo, realism, gritty, watermark"
+    },
+    "drawing": {
+      "label": "رسم بالقلم",
+      "prompt": "pencil drawing, graphite on paper, hatching, visible strokes, monochrome",
+      "negative": "colour, photo, digital painting, watermark"
+    },
+    "poster": {
+      "label": "بوستر",
+      "prompt": "poster design, strong central composition, large clear shapes, graphic layout, empty space for a headline",
+      "negative": "small text, clutter, watermark"
+    },
+    "tattoo": {
+      "label": "تاتو",
+      "prompt": "tattoo design, bold black linework, high contrast, clean plain background, centred",
+      "negative": "colour gradients, photo, blur, watermark"
+    },
+    "home-design": {
+      "label": "تصميم داخلي",
+      "prompt": "interior design photograph, wide lens, natural window light, styled furniture, architectural magazine look",
+      "negative": "people, clutter, fisheye distortion, watermark"
+    },
+    "sticker": {
+      "label": "ستيكر",
+      "prompt": "die-cut sticker, thick white border, simple bold shapes, flat colours, plain background",
+      "negative": "photo, texture, shadow, watermark"
+    },
+    "clipart": {
+      "label": "كليب آرت",
+      "prompt": "clipart, simple vector shapes, flat colours, minimal detail, plain background",
+      "negative": "photo, texture, gradient, watermark"
+    },
+    "meme": {
+      "label": "ميم",
+      "prompt": "internet meme photo, casual phone camera look, plain framing, uncluttered background",
+      "negative": "studio lighting, professional retouching, text overlay, watermark"
+    },
+    "comic": {
+      "label": "كوميك",
+      "prompt": "comic book panel, ink outlines, halftone shading, dramatic angle, empty space for a speech balloon",
+      "negative": "photo, text, watermark"
+    },
+    "card": {
+      "label": "كارت",
+      "prompt": "greeting card illustration, soft palette, centred motif, generous empty margins",
+      "negative": "text, clutter, watermark"
+    },
+    "infographic": {
+      "label": "إنفوجرافيك",
+      "prompt": "flat infographic illustration, icons and simple shapes, clean layout, light background",
+      "negative": "photo, small text, clutter, watermark"
+    },
+    "wallpaper": {
+      "label": "خلفية موبايل",
+      "prompt": "phone wallpaper, vertical composition, strong silhouette, gradient sky, uncluttered centre",
+      "negative": "text, watermark, busy detail"
+    },
+    "profile-picture": {
+      "label": "صورة بروفايل",
+      "prompt": "portrait headshot, centred face, shoulders visible, soft studio light, plain background",
+      "negative": "crowd, busy background, watermark"
+    },
+    "painting": {
+      "label": "لوحة زيت",
+      "prompt": "oil painting, visible brush strokes, rich colour, canvas texture",
+      "negative": "photo, digital, cgi, watermark"
+    },
+    "character": {
+      "label": "تصميم شخصية",
+      "prompt": "character design, full body, neutral pose, consistent proportions, plain background",
+      "negative": "cropped, busy background, watermark"
+    }
+  }
+}
