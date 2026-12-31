@@ -116,7 +116,7 @@ BSD 3-Clause). كلهم بدون شبكة بعد تنزيل الموديل مر�
 | `--no-music` | من غير موسيقى |
 | `--srt PATH` / `--no-srt` | مسار ملف الترجمة أو قفله |
 | `--jobs N` | رندر N مشهد في نفس الوقت |
-| `--image-provider auto\|pollinations\|openai\|none` | مزوّد الصور |
+| `--image-provider auto\|pollinations\|openai\|cloudflare\|none` | مزوّد الصور |
 | `--image-source ai\|drawn\|auto` | مصدر الصور |
 | `--image-seed N` / `--image-cache DIR` | البذرة والكاش |
 | `--image-max-wait S` / `--images-only` | أقصى انتظار / توليد الصور بس |
@@ -204,13 +204,21 @@ SSML ولا phoneme. فالنطق بيتحكم فيه **النص نفسه**: ل�
 |---|---|
 | `pollinations` (افتراضي) | مفيش — مجاني، صورة كل ٤٥ ثانية للـIP |
 | `openai` | `CONTENTKIT_IMAGE_API` (+ `CONTENTKIT_IMAGE_KEY` لو مطلوب) |
+| `cloudflare` | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` — Workers AI، مجاني بحصة يومية، بدون كارت |
 | `none` | مفيش توليد |
 
 ```bash
 export CONTENTKIT_IMAGE_API="https://api.openai.com/v1"
 export CONTENTKIT_IMAGE_KEY="sk-..."
 ./run.sh script.json out.mp4 --tts --image-provider openai
+
+export CLOUDFLARE_API_TOKEN="..." CLOUDFLARE_ACCOUNT_ID="..."
+./run.sh script.json out.mp4 --tts --image-provider cloudflare
 ```
+
+`cloudflare` بينده على `tools/cloudflare_ai.py`: نموذجان Apache-2.0 بس
+(`flux-2-klein-4b` و`flux-1-schnell`)، والاتنين ورا واجهة واحدة مهما اختلف شكل
+الطلب. التفاصيل في `docs/توليد-الصور.md`.
 
 ## الأخطاء
 
@@ -243,6 +251,7 @@ bash tests/run.sh
 | `karaoke.sh` | بناء سطر الكاريوكي |
 | `jobs.sh` | التوازي مايغيّرش ولا فريم |
 | `provider.sh` | مزوّد صور متوافق مع OpenAI (بسيرفر وهمي) |
+| `cloudflare.sh` | مزوّد Workers AI: القائمة البيضاء وشكل الطلب (و`--live` لتوليد حقيقي) |
 | `validate_only.sh` | الفحص السريع والمخطط |
 | `music.sh` | توليد النغمات وقياس الـducking |
 | `from_text.sh` | `--from-text` |

@@ -86,6 +86,10 @@ try:
     import tashkeel
 except ImportError:            # لو المستودع اتنقل من غير tools/
     tashkeel = None
+try:
+    import cloudflare_ai       # مزوّد Cloudflare Workers AI (tools/cloudflare_ai.py)
+except ImportError:            # اختياري: الخط كله شغال من غيره
+    cloudflare_ai = None
 SUB_FAMILY = "sans-serif"     # بتتحدد من خطوط الجهاز في main()
 # ===== الثيمات =====
 # كل حاجة بتبان في الكادر بتيجي من هنا: الألوان، الخط، الشعار، وحجم ومكان الترجمة.
@@ -578,9 +582,11 @@ def to_jpeg(raw, dst):
 
 
 # ===== مزوّد الصور =====
-# auto: لو فيه CONTENTKIT_IMAGE_API يستخدم OpenAI-compatible، وإلا الخدمة المجانية.
+# auto: OpenAI-compatible لو فيه CONTENTKIT_IMAGE_API، وإلا Cloudflare Workers AI
+# لو فيه CLOUDFLARE_API_TOKEN، وإلا الخدمة المجانية بدون مفتاح.
+# cloudflare: نموذجان Apache-2.0 بس (شوف tools/cloudflare_ai.py).
 # none: مفيش توليد خالص (خلفيات متدرجة أو صورك).
-PROVIDERS = ("auto", "pollinations", "openai", "none")
+PROVIDERS = ("auto", "pollinations", "openai", "cloudflare", "none")
 
 
 def provider_of(a):
@@ -589,7 +595,11 @@ def provider_of(a):
     if p not in PROVIDERS:
         raise BadScript(f'مزوّد الصور "{p}" مش معروف. المتاح: {", ".join(PROVIDERS)}')
     if p == "auto":
-        return "openai" if os.environ.get("CONTENTKIT_IMAGE_API") else "pollinations"
+        if os.environ.get("CONTENTKIT_IMAGE_API"):
+            return "openai"
+        if os.environ.get("CLOUDFLARE_API_TOKEN"):
+            return "cloudflare"
+        return "pollinations"
     return p
 
 
@@ -645,10 +655,24 @@ def openai_fetch(prompt, max_wait):
     return None, "رد من غير b64_json ولا url"
 
 
+def cloudflare_fetch(prompt, max_wait):
+    """صورة من Cloudflare Workers AI على الحصة المجانية (نموذجان Apache-2.0)."""
+    if cloudflare_ai is None:
+        return None, "tools/cloudflare_ai.py مش موجود"
+    try:
+        data = cloudflare_ai.generate(prompt, width=IMG_W, height=IMG_H,
+                                      timeout=min(180, max_wait))
+    except cloudflare_ai.CloudflareError as e:
+        return None, str(e)
+    return data, f"cloudflare:{cloudflare_ai.model_of(None)}"
+
+
 def ai_fetch(prompt, seed, max_wait, provider="pollinations"):
     """صورة من المزوّد المختار. بيرجع (bytes, url) أو (None, سبب الفشل)."""
     if provider == "openai":
         return openai_fetch(prompt, max_wait)
+    if provider == "cloudflare":
+        return cloudflare_fetch(prompt, max_wait)
     q = urllib.parse.urlencode({"width": IMG_W, "height": IMG_H,
                                 "seed": seed, "nologo": "true"})
     url = IMG_API + urllib.parse.quote(prompt, safe="") + "?" + q
@@ -1178,7 +1202,8 @@ def main():
     ap.add_argument("--no-srt", action="store_true", help="مفيش ملف ترجمة")
     ap.add_argument("--image-provider", default="auto",
                     help="مزوّد الصور: auto (افتراضي) أو pollinations أو openai "
-                         "(محتاج CONTENTKIT_IMAGE_API) أو none")
+                         "(محتاج CONTENTKIT_IMAGE_API) أو cloudflare "
+                         "(محتاج CLOUDFLARE_API_TOKEN وCLOUDFLARE_ACCOUNT_ID) أو none")
     ap.add_argument("--image-source", choices=["auto", "ai", "drawn"], default="auto",
                     help="auto: خدمة مجانية لو فيه وصف سينمائي، وإلا رسم")
     ap.add_argument("--image-cache", default=None,
