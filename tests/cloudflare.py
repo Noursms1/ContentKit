@@ -23,6 +23,7 @@ TPL = ROOT / "templates" / "explainer_ar"
 sys.path.insert(0, str(ROOT / "tools"))
 import cloudflare_ai as cf  # noqa: E402
 
+LIVE = "--live" in sys.argv          # قبل load_make، لأنه بيلخبط sys.argv
 PASS = FAIL = SKIP = 0
 PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 400).decode()
 ACCT = "0123456789abcdef0123456789abcdef"
@@ -288,7 +289,7 @@ def live():
             data = cf.generate("a red apple on a wooden table, plain light background",
                                model=model, width=w, height=h, timeout=180)
             took = time.time() - t0
-            (outdir / f"{model}.png").write_bytes(data)
+            (outdir / f"{model}.jpg").write_bytes(data)
             ok(f"توليد حقيقي: {model}", f"{len(data)} بايت في {took:.1f}ث ({w}×{h})")
         except cf.CloudflareError as e:
             no(f"توليد حقيقي: {model}", str(e)[:120])
@@ -297,7 +298,7 @@ def live():
         data, info = mk.cloudflare_fetch("a stone tower on a green hill at dusk", 180)
         took = time.time() - t0
         if data:
-            (outdir / "via_make.png").write_bytes(data)
+            (outdir / "via_make.jpg").write_bytes(data)
             ok("توليد من مسار make.py", f"{info} · {len(data)} بايت في {took:.1f}ث")
         else:
             no("توليد من مسار make.py", str(info)[:120])
@@ -305,7 +306,7 @@ def live():
         no("توليد من مسار make.py", f"{type(e).__name__}: {e}")
 
 
-if "--live" in sys.argv:
+if LIVE:
     live()
 
 print()
