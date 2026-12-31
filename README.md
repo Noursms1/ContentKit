@@ -42,6 +42,13 @@ cd templates/explainer_ar
 ./run.sh script.json out.mp4 --validate-only
 ```
 
+## أدوات صور على المعالج
+
+`tools/cutout.py` (فصل خلفية، U-2-Net، Apache 2.0)، `tools/vectorize.py`
+(صورة → SVG، vtracer، MIT)، `tools/upscale.py` (تكبير Lanczos أو Real-ESRGAN،
+BSD 3-Clause). كلهم بدون شبكة بعد تنزيل الموديل مرة واحدة. التفاصيل والمقاييس في
+[docs/توليد-الصور.md](docs/توليد-الصور.md).
+
 ## شكل السكريبت
 
 ```json
@@ -113,6 +120,9 @@ cd templates/explainer_ar
 | `--image-source ai\|drawn\|auto` | مصدر الصور |
 | `--image-seed N` / `--image-cache DIR` | البذرة والكاش |
 | `--image-max-wait S` / `--images-only` | أقصى انتظار / توليد الصور بس |
+| `--template NAME` | قالب وصف من `styles.json` (anime، logo، poster… 20 قالب) |
+| `--negative "..."` | كلمات تتحاشى؛ بتتحط جوّه الوصف لأن المزوّدين ماعندهمش حقل negative |
+| `--batch N` | من 1 لـ4 نسخ لكل مشهد ببذور مختلفة؛ الفيديو بياخد الأولى |
 | `--number-style center\|corner` | رقم المشهد |
 | `--encode-preset NAME` | preset ترميز x264 |
 | `--total N` / `--source F` | مدة الفيديو (بيطوّل بس) |
