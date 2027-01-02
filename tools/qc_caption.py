@@ -228,9 +228,11 @@ def measure_case(mk, case, theme, matrix, work):
     line_bin, lw, lh = binary_frame(line_png, w, h)
     full = ink_bbox(line_bin, lw, lh)
     if full is None:
+        # الحالة دي فشل بسببها، والتشغيل بيكمل لباقي الحالات (ما بيقعش).
         return {"id": case["id"], "text": case["text"], "verdict": "fail",
                 "reasons": ["مفيش كابشن ظاهر في الكادر"], "tokens": [],
-                "expected_order": case["visual_order"], "measured_order": []}
+                "expected_order": case["visual_order"], "measured_order": [],
+                "box": None}
     line, cw, ch = crop(line_bin, lw, full)
 
     tokens = []
@@ -387,13 +389,23 @@ def main():
             res = measure_case(mk, case, theme, matrix, work)
             res["theme"] = theme_spec["id"]
             res["enforce_platform"] = bool(theme_spec.get("enforce_platform"))
-            res["checks"] = box_checks(res, theme, matrix)
-            if not res["checks"]["style_ok"]:
+            if res.get("box"):
+                res["checks"] = box_checks(res, theme, matrix)
+                if not res["checks"]["style_ok"]:
+                    res["verdict"] = "fail"
+                    res["reasons"].append("صندوق الكابشن مش مطابق لهوامش الستايل")
+                if res["enforce_platform"] and not res["checks"]["platform_ok"]:
+                    res["verdict"] = "fail"
+                    res["reasons"].append("صندوق الكابشن خارج هامش المنصة")
+            else:
+                # مفيش كابشن = مفيش صندوق يتقاس: الحالة تفشل، والباقي يكمل
+                res["checks"] = {"style_ok": False, "platform_ok": False,
+                                 "platform": (matrix.get("platform") or {}).get("name"),
+                                 "need_bottom_px": None, "need_side_px": None,
+                                 "need_top_px": None}
                 res["verdict"] = "fail"
-                res["reasons"].append("صندوق الكابشن مش مطابق لهوامش الستايل")
-            if res["enforce_platform"] and not res["checks"]["platform_ok"]:
-                res["verdict"] = "fail"
-                res["reasons"].append("صندوق الكابشن خارج هامش المنصة")
+                if "مفيش كابشن ظاهر في الكادر" not in res.get("reasons", []):
+                    res["reasons"].append("مفيش كابشن ظاهر في الكادر")
             results.append(res)
 
     ok = [r for r in results if r["verdict"] == "pass"]
@@ -426,10 +438,13 @@ def main():
             d = ("" if t["dir_ok"] is None
                  else (" · اتجاه صح" if t["dir_ok"] else " · اتجاه مقلوب"))
             print(f"      {t['token']}: تطابق {t['score']:.2f} عند x={t['x']:.0f}{d}")
-        b = r["box"]
-        print(f"   صندوق: تحت {b['bottom']} · فوق {b['top']} · يمين {b['right']} · "
-              f"شمال {b['left']} (الستايل قال MarginV={b['declared_margin_v']})")
-        print(f"   هامش المنصة ({r['checks']['platform']}): "
+        b = r.get("box")
+        if not b:
+            print("   صندوق: مفيش (مفيش كابشن ظاهر)")
+        else:
+            print(f"   صندوق: تحت {b['bottom']} · فوق {b['top']} · يمين {b['right']} · "
+                  f"شمال {b['left']} (الستايل قال MarginV={b['declared_margin_v']})")
+        print(f"   هامش المنصة ({r['checks'].get('platform')}): "
               f"{'داخل' if r['checks']['platform_ok'] else 'خارج'}"
               f" — المطلوب تحت {r['checks']['need_bottom_px']} · "
               f"جانب {r['checks']['need_side_px']} · فوق {r['checks']['need_top_px']}")

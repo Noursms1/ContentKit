@@ -195,6 +195,21 @@ def corner_y(theme=None):
     return int(H * 0.64)
 
 
+FPS = 25          # معدل الفريمات لكل المشاهد والفاصل
+
+
+def quantize(seconds):
+    """أقرب مدة ممكنة على شبكة الفريمات (الفيديو بيتقطع فريمات كاملة).
+
+    من غير كده الـtimeline بيحسب 0.35s للفاصل وffmpeg بيرندر 9 فريمات =
+    0.36s، فالكابشن بيتزحزح عن الصورة 0.01s لكل فاصل (0.3s على 30 فاصل)
+    والدفتر بيقول تمام.
+    """
+    # نص لفوق بشكل ثابت (round في بايثون بيقرّب للزوجي: 22.5 → 22)
+    frames = max(1, int(float(seconds) * FPS + 0.5))
+    return round(frames / FPS, 4)
+
+
 def sh(cmd, **kw):
     return subprocess.run([str(c) for c in cmd], check=True, **kw)
 
@@ -973,14 +988,24 @@ def speech_offset(raw_wav):
                              capture_output=True, text=True).stderr
     except (OSError, subprocess.SubprocessError):
         return 0.0
+    starts, ends = [], []
     for line in out.splitlines():
-        if "silence_end:" in line:
+        if "silence_start:" in line:
             try:
-                end = float(line.split("silence_end:")[1].split("|")[0].strip())
+                starts.append(float(line.split("silence_start:")[1].split("|")[0]))
             except (IndexError, ValueError):
-                return 0.0
-            return max(0.0, end - LEAD_KEEP)     # trim_silence بيسيب LEAD_KEEP قبل الكلام
-    return 0.0
+                continue
+        elif "silence_end:" in line:
+            try:
+                ends.append(float(line.split("silence_end:")[1].split("|")[0]))
+            except (IndexError, ValueError):
+                continue
+    # أول silence_end هو نهاية الصمت الأول بس لو الصمت فعلاً بيبدأ من أول
+    # الملف. لو الملف بيبدأ بكلام، أول silence_end نهاية وقفة جوّه الكلام،
+    # وطرحها بيزحزح كل التوقيتات (وكان بيوقف بناء سليم في البوابة).
+    if not (starts and ends and abs(starts[0]) < 1e-6):
+        return 0.0
+    return max(0.0, ends[0] - LEAD_KEEP)     # trim_silence بيسيب LEAD_KEEP قبل الكلام
 
 
 def karaoke_line(words, scene_start, scene_end, accent, text_color):
@@ -1313,6 +1338,34 @@ def validate(data, scenes):
     return registry
 
 
+def resolve_ledger_path(a, out, srt_out):
+    """مسار دفتر المدد، مع رفض أي مسار بيطابق ملف من ملفات البناء.
+
+    الكتابة على MP4 أو SRT أو أي مدخل = فقد ملف، فبترفض قبل ما تكتب أي حاجة.
+    """
+    p = Path(a.ledger).expanduser() if a.ledger else out.with_suffix(".durations.json")
+    target = p.resolve()
+    protected = {out.resolve()}
+    if srt_out:
+        protected.add(Path(srt_out).expanduser().resolve())
+    for key in ("script", "from_text", "source", "music", "theme", "image_cache"):
+        v = getattr(a, key, None)
+        if v:
+            try:
+                protected.add(Path(v).expanduser().resolve())
+            except (OSError, ValueError):
+                continue
+    if a.audio_dir:
+        for f in Path(a.audio_dir).expanduser().glob("s*.wav"):
+            protected.add(f.resolve())
+    if target in protected:
+        raise BadScript(
+            f"مسار الدفتر {p} هو نفسه ملف من ملفات البناء ({target.name}). "
+            f"الكتابة فوقه تفقد الملف، فاترفض قبل أي كتابة. اختار مسار تاني "
+            f"لـ--ledger.")
+    return p
+
+
 def check_audio_dir(a, total):
     """ملفات التسجيل: رسالة واضحة بأول مشهد ناقص بدل ما تقع في نص الشغل."""
     if not a.audio_dir:
@@ -1503,6 +1556,7 @@ def main():
     srt_out = None
     if not a.no_srt:
         srt_out = Path(a.srt).expanduser() if a.srt else out.with_suffix(".srt")
+    led_path = resolve_ledger_path(a, out, srt_out)
     cache = Path(a.image_cache) if a.image_cache else SCRIPT_DIR / "assets" / "images"
     cache.mkdir(parents=True, exist_ok=True)
     mpath = cache / "manifest.json"
@@ -1611,7 +1665,11 @@ def main():
             else:
                 print(f"   مدة مطلوبة {target:.2f}s <= التعليق {natural:.2f}s: "
                       f"مفيش قص ولا تسريع، الفيديو هيطلع {natural:.2f}s")
-        scene_dur = [aud[i] + holds[i] for i in range(len(aud))]
+        # المشاهد والفاصل بيتقطعوا فريمات كاملة: نكمّم قبل حساب الـtimeline
+        # عشان التوقيتات والكابشن يطابقوا الصورة بالظبط.
+        scene_dur = [quantize(aud[i] + holds[i]) for i in range(len(aud))]
+        holds = [scene_dur[i] - aud[i] for i in range(len(aud))]
+        gaps = [quantize(g) for g in gaps]
         starts = []
         t = 0.0
         for i, d in enumerate(scene_dur):
@@ -1625,8 +1683,6 @@ def main():
         # أي فقد غير مفسّر > 0.25s بيوقف البناء هنا، فمفيش MP4 بيطلع من بناء ناقص.
         led = ledger.finalize(ledger.new(out, mode), entries, gaps, target)
         ledger.gate(led)
-        led_path = (Path(a.ledger).expanduser() if a.ledger
-                    else out.with_suffix(".durations.json"))
         for line in ledger.summary_lines(led):
             print(line)
         ledger.write(led_path, led)
@@ -1697,15 +1753,19 @@ def main():
                 print("   تنبيه: عدد المهام أكبر من الأنوية، فالزيادة مش هتسرّع")
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
             segs = list(pool.map(one, range(1, len(scenes) + 1)))
-        gap_seg = work / "gap.mp4"
-        sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
-            f"color=c={theme['gap']}:s={W}x{H}:d={a.gap}", "-r", "25", "-c:v", "libx264",
-            "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", gap_seg])
+        gap_segs = {}
+        for frames in sorted({max(1, int(round(g * FPS))) for g in gaps}):
+            gp = work / f"gap_{frames}.mp4"
+            sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                f"color=c={theme['gap']}:s={W}x{H}", "-frames:v", str(frames), "-r", "25",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-pix_fmt", "yuv420p", gp])
+            gap_segs[frames] = gp
         timeline = []
         for i, seg in enumerate(segs):
             timeline.append(seg)
             if i < len(segs) - 1:
-                timeline.append(gap_seg)
+                timeline.append(gap_segs[max(1, int(round(gaps[i] * FPS)))])
         lst = work / "list.txt"
         lst.write_text("".join(f"file '{s}'\n" for s in timeline), encoding="utf-8")
         video = work / "video.mp4"
