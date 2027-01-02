@@ -1,0 +1,283 @@
+{
+ "schema": "contentkit.caption_qc_matrix/1",
+ "frozen": true,
+ "written_at": "2027-01-02",
+ "written_before_run": "النسخة ٤: نفس الحالات الإحدى عشرة. التغيير الوحيد: الحالة المسماة en_pure اتسجل لها max_lines = 2، لأن الهامش الجانبي ١٢٠px خلّى السطر الإنجليزي ده يلتف على سطرين في الثيم الافتراضي (وسطر واحد في compact). ده تحديث توقع لحالة مسماة واحدة، مش قبول عام لأي التفاف: أي حالة تانية فوق سطرها المسموح، أو أي تداخل بين كلمتين في نفس السطر، بيفضل فشل.",
+ "format": "9:16",
+ "max_rows": 1,
+ "min_token_score": 0.55,
+ "direction_margin": 0.05,
+ "platform": {
+  "name": "tiktok_in_feed_9x16",
+  "note": "المنطقة الآمنة في الـin-feed على 1080x1920: 240px فوق، 660px تحت، 120px من كل جانب، وعمود أزرار 180px على اليمين من y=840.",
+  "source": "https://kraftoai.com/tools/tiktok-safe-zone",
+  "top_px": 240,
+  "bottom_px": 660,
+  "side_px": 120
+ },
+ "themes": [
+  {
+   "id": "default",
+   "theme": "night",
+   "enforce_platform": true,
+   "note": "الافتراضي: هامش سفلي ٧٠٠px وجانبي ١٢٠px — لازم يعدّي فحص المنصة (قاع ٦٦٠ · جانب ١٢٠ · فوق ٢٤٠)."
+  },
+  {
+   "id": "compact",
+   "theme": "compact",
+   "enforce_platform": false,
+   "note": "ثيم قديم بهامش سفلي ٢٣٠px وجانبي ٨٠px، باختيار صريح لمنصة تانية. مش مفروض عليه فحص المنصة، بس أي خروج بره المنطقة الآمنة جانبيًا لازم يتقال في التقرير (تحذير) مش يعدّي ساكت."
+  }
+ ],
+ "cases": [
+  {
+   "id": "ar_pure",
+   "title": "عربي خالص",
+   "text": "الأسطى سيد بيفتح دكانه الصبح بدري",
+   "tokens": [
+    "الأسطى",
+    "سيد",
+    "بيفتح",
+    "دكانه",
+    "الصبح",
+    "بدري"
+   ],
+   "direction": "rtl",
+   "visual_order": [
+    "بدري",
+    "الصبح",
+    "دكانه",
+    "بيفتح",
+    "سيد",
+    "الأسطى"
+   ]
+  },
+  {
+   "id": "ar_western_digits",
+   "title": "أرقام غربية جوّه كلام عربي",
+   "text": "سنة 2027 فيها 39 كلمة",
+   "tokens": [
+    "سنة",
+    "2027",
+    "فيها",
+    "39",
+    "كلمة"
+   ],
+   "direction": "rtl",
+   "dirs": {
+    "2027": "digits",
+    "39": "digits"
+   },
+   "visual_order": [
+    "كلمة",
+    "39",
+    "فيها",
+    "2027",
+    "سنة"
+   ]
+  },
+  {
+   "id": "ar_hindi_digits",
+   "title": "أرقام هندية جوّه كلام عربي",
+   "text": "سنة ٢٠٢٧ فيها ٣٩ كلمة",
+   "tokens": [
+    "سنة",
+    "٢٠٢٧",
+    "فيها",
+    "٣٩",
+    "كلمة"
+   ],
+   "direction": "rtl",
+   "dirs": {
+    "٢٠٢٧": "digits",
+    "٣٩": "digits"
+   },
+   "visual_order": [
+    "كلمة",
+    "٣٩",
+    "فيها",
+    "٢٠٢٧",
+    "سنة"
+   ]
+  },
+  {
+   "id": "latin_run",
+   "title": "مقطع لاتيني جوّه كلام عربي",
+   "text": "يعني ChatGPT بيكتب OK",
+   "tokens": [
+    "يعني",
+    "ChatGPT",
+    "بيكتب",
+    "OK"
+   ],
+   "direction": "rtl",
+   "dirs": {
+    "ChatGPT": "ltr",
+    "OK": "ltr"
+   },
+   "visual_order": [
+    "OK",
+    "بيكتب",
+    "ChatGPT",
+    "يعني"
+   ]
+  },
+  {
+   "id": "karaoke_ar",
+   "title": "سطر كاريوكي (\\k) عربي خالص",
+   "style": "karaoke",
+   "text": "الأسطى سيد بيفتح دكانه الصبح بدري",
+   "tokens": [
+    "الأسطى",
+    "سيد",
+    "بيفتح",
+    "دكانه",
+    "الصبح",
+    "بدري"
+   ],
+   "direction": "rtl",
+   "visual_order": [
+    "بدري",
+    "الصبح",
+    "دكانه",
+    "بيفتح",
+    "سيد",
+    "الأسطى"
+   ]
+  },
+  {
+   "id": "punct",
+   "title": "ترقيم وعناوين",
+   "text": "قال: «خلاص!» بعد ٣ أيام",
+   "tokens": [
+    "قال:",
+    "«خلاص!»",
+    "بعد",
+    "٣",
+    "أيام"
+   ],
+   "direction": "rtl",
+   "dirs": {
+    "٣": "digits"
+   },
+   "visual_order": [
+    "أيام",
+    "٣",
+    "بعد",
+    "«خلاص!»",
+    "قال:"
+   ]
+  },
+  {
+   "id": "en_pure",
+   "title": "إنجليزي صافي (LTR)",
+   "text": "the quick brown fox jumps",
+   "tokens": [
+    "the",
+    "quick",
+    "brown",
+    "fox",
+    "jumps"
+   ],
+   "direction": "ltr",
+   "dirs": {},
+   "visual_order": [
+    "the",
+    "quick",
+    "brown",
+    "fox",
+    "jumps"
+   ],
+   "note": "حالة مسماة تسمح بسطرين: النص الإنجليزي أطول من منطقة الكتابة بعد هامش 120px، فبيلتف على سطرين في الثيم الافتراضي وبيفضل سطر واحد في compact — الاتنين مقبولين. أكتر من سطرين = فشل، وأي تداخل بين كلمتين في نفس السطر = فشل.",
+   "max_lines": 2
+  },
+  {
+   "id": "en_digits",
+   "title": "إنجليزي بأرقام",
+   "text": "in 2027 we shipped 39 clips",
+   "tokens": [
+    "in",
+    "2027",
+    "we",
+    "shipped",
+    "39",
+    "clips"
+   ],
+   "direction": "ltr",
+   "dirs": {
+    "2027": "digits",
+    "39": "digits"
+   },
+   "visual_order": [
+    "in",
+    "2027",
+    "we",
+    "shipped",
+    "39",
+    "clips"
+   ]
+  },
+  {
+   "id": "mixed_punct",
+   "title": "سطر مختلط بترقيم",
+   "text": "بعد ChatGPT كتب: OK!",
+   "tokens": [
+    "بعد",
+    "ChatGPT",
+    "كتب:",
+    "OK!"
+   ],
+   "direction": "rtl",
+   "dirs": {
+    "OK!": "ltr"
+   },
+   "visual_order": [
+    "OK!",
+    "كتب:",
+    "ChatGPT",
+    "بعد"
+   ]
+  },
+  {
+   "id": "digits_only",
+   "title": "أرقام بس",
+   "text": "١٢٣ ٤٥٦",
+   "tokens": [
+    "١٢٣",
+    "٤٥٦"
+   ],
+   "direction": "rtl",
+   "dirs": {
+    "١٢٣": "digits",
+    "٤٥٦": "digits"
+   },
+   "visual_order": [
+    "٤٥٦",
+    "١٢٣"
+   ]
+  },
+  {
+   "id": "ar_latin_end",
+   "title": "عربي في آخره اسم لاتيني",
+   "text": "الفيديو الجديد على YouTube",
+   "tokens": [
+    "الفيديو",
+    "الجديد",
+    "على",
+    "YouTube"
+   ],
+   "direction": "rtl",
+   "dirs": {
+    "YouTube": "ltr"
+   },
+   "visual_order": [
+    "YouTube",
+    "على",
+    "الجديد",
+    "الفيديو"
+   ]
+  }
+ ],
+ "version": 4,
+ "note_v2": "١١ حالة × ثيمين (default/compact) × مسارين (libass/pango) = ٤٤ قياس. السطر الملتف على سطرين مش هنا: max_rows=1، واتقاس لوحده على البناء."
+}

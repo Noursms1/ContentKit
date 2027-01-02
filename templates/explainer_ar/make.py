@@ -25,6 +25,7 @@ from pathlib import Path
 # كمان لما make.py يتستدعى كـmodule من أدوات QC أو من الاختبارات.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ledger          # noqa: E402  (بعد تعديل sys.path)
+import pango_caption   # noqa: E402  (طريق ب: كابشن Pango/Cairo)
 
 FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -108,6 +109,9 @@ DEFAULT_THEME = {
     # هامش الكابشن من تحت: منطقة أمان TikTok in-feed (٦٦٠px من ١٩٢٠) + هامش.
     # ثيم "compact" بيرجّع الهامش القديم (٢٣٠) لمنصة تانية باختيار صريح.
     "sub_margin_v": 700,
+    # هامش الكابشن من الجانبين: منطقة أمان TikTok ١٢٠px من كل جانب.
+    # ثيم compact بيرجّعه ٨٠ (اختيار صريح) وQC بيقول إنه بره المنطقة الآمنة.
+    "sub_margin_side": 120,
     "sub_color": "&H00FFFFFF",
     "sub_outline": 4,
     "logo": None,               # مسار صورة الشعار
@@ -122,7 +126,7 @@ THEMES = {
     "night": {},
     # هامش الكابشن القديم (٢٣٠px من تحت) لمنصة تانية أو كادر مش عمودي:
     # على 1080x1920 بيقع جوّه أزرار TikTok، فمش افتراضي.
-    "compact": {"name": "compact", "sub_margin_v": 230},
+    "compact": {"name": "compact", "sub_margin_v": 230, "sub_margin_side": 80},
     # المثال ده بيعرض الرقم والعدّاد، عشان يبان الشكل الكامل
     "matrix_example": {"number": True, "counter": True},
     "paper": {
@@ -1094,7 +1098,8 @@ def ass_layout(theme):
     أداة QC بتقارن الصندوق المقيس بالبكسل بالهوامش دي (عشان تتأكد إن الرسم
     بيحترم الستايل)، وبهوامش المنصة، على نفس الكابشن اللي بيتطبع.
     """
-    return {"margin_l": SUB_MARGIN_L, "margin_r": SUB_MARGIN_R,
+    side = int(theme.get("sub_margin_side") or SUB_MARGIN_L)
+    return {"margin_l": side, "margin_r": side,
             "margin_v": int(theme["sub_margin_v"]), "size": int(theme["sub_size"]),
             "alignment": 2, "play_w": W, "play_h": H}
 
@@ -1109,7 +1114,7 @@ def build_ass(scenes, starts, durs, theme, karaoke_lines=None):
     lay = ass_layout(theme)
     family = theme.get("sub_font") or SUB_FAMILY
     outline = int(theme["sub_outline"])
-    margins = f"{SUB_MARGIN_L},{SUB_MARGIN_R},{lay['margin_v']}"
+    margins = f"{lay['margin_l']},{lay['margin_r']},{lay['margin_v']}"
     ass = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}",
         "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
@@ -1135,6 +1140,119 @@ def build_ass(scenes, starts, durs, theme, karaoke_lines=None):
             ass.append(f"Dialogue: 0,{ass_time(starts[i])},"
                        f"{ass_time(starts[i] + durs[i])},Default,,0,0,0,,{sc['text']}")
     return "\n".join(ass)
+
+
+# ===== كابشن Pango (طريق ب) =====
+def _rgb01(colour):
+    """لون -> (r, g, b) في 0..1 لـCairo.
+
+    بيقبل "0xRRGGBB" أو رقم RGB (زي accent في الثيم)، و"&HAABBGGRR" (ASS).
+    الترتيب مختلف بين الاتنين، وخلطهم بيقلب الأحمر والأزرق في الكابشن.
+    """
+    s = str(colour).strip()
+    try:
+        if s.upper().startswith("&H"):
+            h = s[2:].zfill(8)[-8:]
+            bb, gg, rr = h[2:4], h[4:6], h[6:8]
+            return (int(rr, 16) / 255.0, int(gg, 16) / 255.0, int(bb, 16) / 255.0)
+        v = int(s, 16) if s.lower().startswith("0x") else int(s, 0)
+        return (((v >> 16) & 255) / 255.0, ((v >> 8) & 255) / 255.0, (v & 255) / 255.0)
+    except ValueError:
+        return (1.0, 1.0, 1.0)
+
+
+def needs_pango(text):
+    """السطر محتاج Pango؟ عربي + حروف لاتينية في نفس السطر (libass بيلخبطه)."""
+    t = str(text or "")
+    has_ar = any("\u0600" <= ch <= "\u06ff" for ch in t)
+    has_latin = any("a" <= ch.lower() <= "z" for ch in t)
+    return has_ar and has_latin
+
+
+def _ink_box(png):
+    """صندوق الحبر في صورة رمادية: (x0, y0, x1, y1) أو None."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(png), "-pix_fmt", "gray",
+                          "-f", "rawvideo", "-"], capture_output=True).stdout
+    if not raw:
+        return None
+    w = int(subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                            "stream=width", "-of", "csv=p=0", str(png)],
+                           capture_output=True, text=True).stdout.strip() or 0)
+    if not w:
+        return None
+    h = len(raw) // w
+    rows = [y for y in range(h) if max(raw[y * w:(y + 1) * w]) > 40]
+    if not rows:
+        return None
+    cols = []
+    for y in rows:
+        row = raw[y * w:(y + 1) * w]
+        cols += [x for x in range(w) if row[x] > 40]
+    return (min(cols), rows[0], max(cols), rows[-1])
+
+
+def calibrate_pango_size(theme, work):
+    """حجم Pango اللي يخلي ارتفاع الحبر مطابق لـlibass (±1px).
+
+    مش عامل ثابت: بنقيس السطر المرجعي في المسارين ونصحّح، مرتين لو احتاج.
+    """
+    ref = "الأسطى 2027"
+    family = theme.get("sub_font") or SUB_FAMILY
+    ass = build_ass([{"text": ref}], [0.0], [3.0], theme)
+    ap = work / "calib.ass"
+    ap.write_text(ass, encoding="utf-8")
+    sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+        f"color=c=black:s={W}x{H}:d=0.2", "-vf", f"subtitles={ap.name}",
+        "-frames:v", "1", str(work / "calib_libass.png")], cwd=str(work))
+    ref_box = _ink_box(work / "calib_libass.png")
+    if not ref_box:
+        return int(theme["sub_size"]), None
+    target = ref_box[3] - ref_box[1] + 1
+    size = float(theme["sub_size"])
+    for _ in range(3):
+        png = work / "calib_pango.png"
+        pango_caption.render_line(ref, png, family, size, W, H,
+                                  int(theme["sub_margin_v"]))
+        box = _ink_box(png)
+        if not box:
+            break
+        got = box[3] - box[1] + 1
+        if abs(got - target) <= 1:
+            break
+        size = max(8.0, size * target / got)
+    png = work / "calib_pango.png"
+    pango_caption.render_line(ref, png, family, size, W, H, int(theme["sub_margin_v"]))
+    box = _ink_box(png)
+    factor = (size / float(theme["sub_size"])) if theme["sub_size"] else None
+    return int(round(size)), {"libass_ink_h": target,
+                              "pango_ink_h": (box[3] - box[1] + 1) if box else None,
+                              "factor": round(factor, 3) if factor else None}
+
+
+def overlay_caption(seg, png, secs, out):
+    """طبقة كابشن PNG فوق مقطع المشهد (الوقت محلي للمقطع)."""
+    sh(["ffmpeg", "-y", "-v", "error", "-i", str(seg), "-loop", "1", "-i", str(png),
+        "-filter_complex", "[0:v][1:v]overlay=0:0:format=auto",
+        "-t", f"{secs:.3f}", "-r", "25", "-c:v", "libx264", "-preset", "veryfast",
+        "-crf", "20", "-pix_fmt", "yuv420p", str(out)])
+    return out
+
+
+def overlay_caption_words(seg, base_png, words, secs, out):
+    """كابشن PNG + كلمات ملونة بصناديقها في أوقاتها (الوقت محلي للمقطع)."""
+    args = ["ffmpeg", "-y", "-v", "error", "-i", str(seg),
+            "-loop", "1", "-i", str(base_png)]
+    for w in words:
+        args += ["-loop", "1", "-i", str(w["png"])]
+    parts = ["[0:v][1:v]overlay=0:0:format=auto[v0]"]
+    for n, w in enumerate(words, start=2):
+        parts.append(f"[v{n - 2}][{n}:v]overlay={w['x']}:{w['y']}:format=auto:"
+                     f"enable='between(t,{w['t0']:.3f},{w['t1']:.3f})'[v{n - 1}]")
+    args += ["-filter_complex", ";".join(parts), "-map", f"[v{len(words)}]",
+             "-t", f"{secs:.3f}", "-r", "25", "-c:v", "libx264",
+             "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", str(out)]
+    sh(args)
+    return out
 
 
 # ===== موسيقى خلفية =====
@@ -1480,6 +1598,10 @@ def main():
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--ledger", default=None,
                     help="مسار دفتر المدد (افتراضي: جنب الفيديو بنفس الاسم)")
+    ap.add_argument("--caption-renderer", choices=["auto", "libass", "pango"],
+                    default="auto",
+                    help="auto: libass، وPango للسطر العربي اللي فيه لاتيني · "
+                         "pango: كل الكابشن بـPango · libass: قبول صريح لعيب الترتيب")
     ap.add_argument("--require-word-timing", action="store_true",
                     help="يقف لو مفيش توقيتات WordBoundary بدل ما يرجع لكابشن جمل")
     a = ap.parse_args()
@@ -1761,8 +1883,65 @@ def main():
             print("   انتقالات تلقائية: " + "، ".join(f"{f:.2f}s" for f in fades)
                   + " · بداية من الأسود 0.40s · نهاية لأسود 0.60s")
 
+        # ===== اختيار مسار الكابشن لكل مشهد =====
+        renderer = a.caption_renderer
+        pango_scenes = {}
+        pango_karaoke = {}
+        if renderer in ("auto", "pango"):
+            want = [i for i, sc in enumerate(scenes)
+                    if renderer == "pango" or needs_pango(sc.get("text", ""))]
+            if want:
+                ok, why = pango_caption.available()
+                if not ok:
+                    if renderer == "pango":
+                        print(f"وقفت البناء: --caption-renderer pango وPango مش متاح "
+                              f"({why})")
+                        if a.keep:
+                            print(f"ملفات الشغل: {work}")
+                        sys.exit(1)
+                    print(f"وقفت البناء: {len(want)} مشهد محتاج Pango (سطر عربي فيه "
+                          f"لاتيني) وPango مش متاح: {why}")
+                    print("   الحل: نصّب Pango/Cairo (python3-gi · gir1.2-pango-1.0 · "
+                          "libpangocairo) أو اقبل العيب صريحًا بـ--caption-renderer libass")
+                    if a.keep:
+                        print(f"ملفات الشغل: {work}")
+                    sys.exit(1)
+                size, calib = calibrate_pango_size(theme, work)
+                print(f"   كابشن Pango: {len(want)} مشهد · الحجم {size}px "
+                      f"(معايرة: حبر libass {calib['libass_ink_h']}px · Pango "
+                      f"{calib['pango_ink_h']}px · العامل {calib['factor']})")
+                for i in want:
+                    sc = scenes[i]
+                    png = work / f"cap{i + 1:02d}.png"
+                    pango_caption.render_line(
+                        str(sc["text"]), png, theme.get("sub_font") or SUB_FAMILY,
+                        size, W, H, int(theme["sub_margin_v"]),
+                        width_margin=int(theme.get("sub_margin_side")
+                                        or SUB_MARGIN_L),
+                        color=_rgb01(theme["sub_color"]))
+                    pango_scenes[i] = png
+                    if karaoke_on and scene_words.get(i):
+                        clips = pango_caption.render_word_clips(
+                            str(sc["text"]), work, theme.get("sub_font") or SUB_FAMILY,
+                            size, W, H, int(theme["sub_margin_v"]),
+                            _rgb01(theme["accent"]),
+                            width_margin=int(theme.get("sub_margin_side")
+                                             or SUB_MARGIN_L))
+                        if len(clips) != len(scene_words[i]):
+                            print(f"وقفت البناء: مشهد {i + 1} فيه "
+                                  f"{len(scene_words[i])} كلمة موقوتة و{len(clips)} "
+                                  f"صندوق من الـlayout — مش هلوّن بالتخمين")
+                            sys.exit(1)
+                        for c, (a0, b0, w0) in zip(clips, scene_words[i]):
+                            if c["word"] != w0:
+                                print(f"وقفت البناء: ترتيب الكلمات مش متطابق في "
+                                      f"مشهد {i + 1} ({c['word']!r} ≠ {w0!r})")
+                                sys.exit(1)
+                            c["t0"], c["t1"] = a0, b0
+                        pango_karaoke[i] = clips
+
         def one(i):
-            return scene_video(work / f"seg{i:02d}.mp4", i, len(scenes), scene_dur[i - 1],
+            seg = scene_video(work / f"seg{i:02d}.mp4", i, len(scenes), scene_dur[i - 1],
                                image=images[i - 1],
                                motion=scenes[i - 1].get("motion", i - 1),
                                crop_top=float(scenes[i - 1].get("crop_top", a.crop_top) or 0),
@@ -1776,6 +1955,14 @@ def main():
                                          fade_for(gaps[i - 1] if i - 1 < len(gaps)
                                                   else a.gap)[1])
                                if auto_edit else 0.35)
+            if (i - 1) in pango_karaoke:
+                seg = overlay_caption_words(seg, pango_scenes[i - 1],
+                                            pango_karaoke[i - 1], scene_dur[i - 1],
+                                            work / f"seg{i:02d}_cap.mp4")
+            elif (i - 1) in pango_scenes:
+                seg = overlay_caption(seg, pango_scenes[i - 1], scene_dur[i - 1],
+                                      work / f"seg{i:02d}_cap.mp4")
+            return seg
 
         jobs = max(1, min(int(a.jobs), len(scenes)))
         if jobs > 1:
@@ -1829,14 +2016,19 @@ def main():
 
         karaoke_lines = {}
         for i, sc in enumerate(scenes):
+            if i in pango_scenes:
+                continue          # الكابشن بيتحط كطبقة PNG فوق المشهد
             if karaoke_on and scene_words.get(i):
                 karaoke_lines[i] = karaoke_line(
                     [(a0 + starts[i], b0 + starts[i], w0)
                      for a0, b0, w0 in scene_words[i]],
                     starts[i], starts[i] + scene_dur[i],
                     theme["accent"], theme["sub_color"])
+        # المشاهد اللي كابشنها PNG مش بتتحط في الـASS، وإلا الكابشن يترسم مرتين.
+        ass_scenes = [dict(sc, text="") if i in pango_scenes else sc
+                      for i, sc in enumerate(scenes)]
         (work / "subs.ass").write_text(
-            build_ass(scenes, starts, scene_dur, theme, karaoke_lines),
+            build_ass(ass_scenes, starts, scene_dur, theme, karaoke_lines),
             encoding="utf-8")
 
         if SUB_FAMILY == "sans-serif":

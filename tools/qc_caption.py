@@ -37,6 +37,10 @@ _LEVELS = bytes(0 if i < INK_THRESHOLD else 1 for i in range(256))
 # السطر، وحبره جنب الكلمة بيخلي المطابقة أقل دقة.
 _EDGE_PUNCT = "«»\"'()[]{}<>!?:.,;،؛؟-–—…"
 
+# مسار الرسم اللي بيتقاس: libass (الافتراضي في CK) أو pango (طريق ب).
+RENDERER = "libass"
+_PANGO_SIZE = {}            # حجم معاير لكل ثيم، بيتحسب مرة واحدة
+
 
 def core_of(token):
     """الكلمة من غير ترقيم الأطراف (لو فضيت، نرجّع الكلمة زي ما هي)."""
@@ -192,7 +196,19 @@ def karaoke_of(mk, text, theme):
 
 
 def render_text(mk, text, theme, out_png, work, karaoke=False):
-    """كابشن CK نفسه: build_ass -> ffmpeg/libass -> صورة."""
+    """كابشن CK نفسه: build_ass -> ffmpeg/libass -> صورة، أو Pango لو اتطلب."""
+    if RENDERER == "pango":
+        import pango_caption as pc
+        key = theme.get("name") or "theme"
+        if key not in _PANGO_SIZE:
+            _PANGO_SIZE[key] = mk.calibrate_pango_size(theme, work)
+        size, _calib = _PANGO_SIZE[key]
+        pc.render_line(text, out_png, theme.get("sub_font") or mk.SUB_FAMILY,
+                       size, mk.W, mk.H, int(theme["sub_margin_v"]),
+                       width_margin=int(theme.get("sub_margin_side")
+                                        or mk.SUB_MARGIN_L),
+                       color=mk._rgb01(theme["sub_color"]))
+        return out_png
     lines = karaoke_of(mk, text, theme) if karaoke else None
     ass = mk.build_ass([{"text": text}], [0.0], [3.0], theme, lines)
     ass_p = work / f"{out_png.stem}.ass"
@@ -233,6 +249,12 @@ def measure_case(mk, case, theme, matrix, work):
                 "reasons": ["مفيش كابشن ظاهر في الكادر"], "tokens": [],
                 "expected_order": case["visual_order"], "measured_order": [],
                 "box": None}
+    # حشو ٤px حوالين صندوق السطر: مرجع الكلمة المعزولة ممكن يطلع أطول بـpx
+    # أو اتنين من السطر (حافة الحبر/الـantialiasing)، وساعتها dice بيرجع صفر
+    # لكل المواضع والكلمة تتفشل من غير عيب حقيقي.
+    pad = 4
+    full = (max(0, full[0] - pad), max(0, full[1] - pad),
+            min(lw - 1, full[2] + pad), min(lh - 1, full[3] + pad))
     line, cw, ch = crop(line_bin, lw, full)
 
     tokens = []
@@ -258,6 +280,7 @@ def measure_case(mk, case, theme, matrix, work):
             "x": (full[0] + fx + rw / 2.0) * DOWNSCALE,
             "y": (full[1] + fy + rh / 2.0) * DOWNSCALE,
             "w": rw * DOWNSCALE,
+            "h": rh * DOWNSCALE,
             "dir": direction,
         }
         if direction in ("ltr", "digits"):
@@ -272,10 +295,27 @@ def measure_case(mk, case, theme, matrix, work):
         tokens.append(entry)
 
     matched = [t for t in tokens if "error" not in t]
-    order = [t["token"] for t in sorted(matched, key=lambda t: t["x"])]
+    # السطور: تجميع بمركز y مع تسامح نص ارتفاع الكلمة. السطر الملتف مسموح
+    # لحالة مسماة بس (expected_lines)، والترتيب بيتقاس جوه كل سطر وبعدين
+    # السطور من فوق لتحت — مش ترتيب x عام يقدر يخلط سطرين.
+    # تسامح السطر = نص حجم خط الكابشن: كلمات السطر الواحد بتختلف مراكزها
+    # بحسب نزلاتها وعلوّها، والسطرين بينهم أكتر من كده بكتير.
+    row_tol = max(12.0, 0.5 * float(theme["sub_size"]))
+    rows = []
+    for t in sorted(matched, key=lambda t: t["y"]):
+        tol = row_tol
+        if rows and abs(t["y"] - rows[-1][0]) <= tol:
+            rows[-1][1].append(t)
+        else:
+            rows.append((t["y"], [t]))
+    order = []
+    for _y, row in rows:
+        order += [t["token"] for t in sorted(row, key=lambda t: t["x"])]
     expected = case["visual_order"]
     min_score = float(matrix.get("min_token_score", 0.55))
-    rows = sorted({int(t["y"] // 60) for t in matched})
+    # أقصى عدد سطور مسموح للحالة: الافتراضي سطر واحد، وحالة مسماة تقدر
+    # تسمح بسطرين. سطر واحد مش عيب أبدًا، والتجاوز فوق المسموح فشل.
+    want_rows = int(case.get("max_lines") or matrix.get("max_rows", 1))
     reasons = []
     verdict = "pass"
     if len(matched) != len(case["tokens"]):
@@ -288,9 +328,17 @@ def measure_case(mk, case, theme, matrix, work):
     if any(t.get("dir_ok") is False for t in matched):
         verdict = "fail"
         reasons.append("اتجاه حروف كلمة (لاتيني/أرقام) مقلوب")
-    if len(rows) > int(matrix.get("max_rows", 1)):
+    if len(rows) > want_rows:
         verdict = "fail"
-        reasons.append(f"الكابشن نزل على {len(rows)} سطر والمتوقع سطر واحد")
+        reasons.append(f"الكابشن نزل على {len(rows)} سطر والمسموح {want_rows}")
+    # تداخل: كلمتين في نفس السطر صناديقهم فوق بعض
+    for _y, row in rows:
+        visual = sorted(row, key=lambda t: t["x"])
+        for a, b in zip(visual, visual[1:]):
+            overlap = (a["x"] + a.get("w", 0) / 2.0) - (b["x"] - b.get("w", 0) / 2.0)
+            if overlap > 2.0:
+                verdict = "fail"
+                reasons.append(f"تداخل {overlap:.0f}px بين {a['token']} و{b['token']}")
     order_ok = order == expected
     reversed_ok = order == list(reversed(expected))
     if not order_ok:
@@ -309,6 +357,10 @@ def measure_case(mk, case, theme, matrix, work):
         "text": case["text"],
         "expected_order": expected,
         "measured_order": order,
+        "lines_measured": len(rows),
+        "max_lines": want_rows,
+        "lines": [[t["token"] for t in sorted(r, key=lambda t: t["x"])]
+                  for _y, r in rows],
         "order_ok": order_ok,
         "order_reversed": (not order_ok) and reversed_ok,
         "tokens": tokens,
@@ -337,11 +389,13 @@ def box_checks(res, theme, matrix):
     style_ok = (lay_v - 12 <= b["bottom"] <= lay_v + round(size * 0.6)
                 and b["left"] >= lay_s - 12 and b["right"] >= lay_s - 12)
     plat = matrix.get("platform") or {}
+    side_safe = (b["left"] >= plat.get("side_px", 0)
+                 and b["right"] >= plat.get("side_px", 0))
     plat_ok = (b["bottom"] >= plat.get("bottom_px", 0)
                and b["left"] >= plat.get("side_px", 0)
                and b["right"] >= plat.get("side_px", 0)
                and b["top"] >= plat.get("top_px", 0))
-    return {"style_ok": style_ok, "platform_ok": plat_ok,
+    return {"style_ok": style_ok, "platform_ok": plat_ok, "side_safe": side_safe,
             "platform": plat.get("name"),
             "need_bottom_px": plat.get("bottom_px"),
             "need_side_px": plat.get("side_px"),
@@ -365,10 +419,14 @@ def main():
     ap.add_argument("--report", default=None, help="مسار تقرير القياس (JSON)")
     ap.add_argument("--repo", default=".", help="جذر المستودع")
     ap.add_argument("--keep", default=None, help="مجلد نحفظ فيه الصور الوسيطة")
+    ap.add_argument("--renderer", choices=["libass", "pango"], default="libass",
+                    help="مسار الرسم اللي بيتقاس: libass أو pango")
     ap.add_argument("--require-expected", action="store_true",
                     help="أي حالة مش مطابقة للتوقع تفشل (حتى المعكوسة بالكامل)")
     a = ap.parse_args()
 
+    global RENDERER
+    RENDERER = a.renderer
     matrix = json.loads(Path(a.matrix).read_text(encoding="utf-8"))
     if matrix.get("frozen") is not True:
         sys.exit("المصفوفة لازم تكون frozen: true — توقعات مكتوبة قبل التشغيل")
@@ -394,12 +452,21 @@ def main():
                 if not res["checks"]["style_ok"]:
                     res["verdict"] = "fail"
                     res["reasons"].append("صندوق الكابشن مش مطابق لهوامش الستايل")
+                # الهوامش الجانبية: لو الثيم مش مفروض عليه فحص المنصة (compact)
+                # وبرضه طلع بره المنطقة الآمنة جانبيًا، التقرير لازم يقولها —
+                # مش يعدّي ساكت.
+                if not res["checks"]["side_safe"]:
+                    res.setdefault("warnings", []).append(
+                        f"بره منطقة الأمان الجانبية: شمال {res['box']['left']}px · "
+                        f"يمين {res['box']['right']}px "
+                        f"(المطلوب {res['checks'].get('need_side_px')}px)")
                 if res["enforce_platform"] and not res["checks"]["platform_ok"]:
                     res["verdict"] = "fail"
                     res["reasons"].append("صندوق الكابشن خارج هامش المنصة")
             else:
                 # مفيش كابشن = مفيش صندوق يتقاس: الحالة تفشل، والباقي يكمل
                 res["checks"] = {"style_ok": False, "platform_ok": False,
+                                 "side_safe": False,
                                  "platform": (matrix.get("platform") or {}).get("name"),
                                  "need_bottom_px": None, "need_side_px": None,
                                  "need_top_px": None}
@@ -416,6 +483,9 @@ def main():
         "run_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "matrix": str(a.matrix),
         "format": fmt,
+        "renderer": a.renderer,
+        "pango": (__import__("pango_caption").versions()
+                  if a.renderer == "pango" else None),
         "ffmpeg": ffmpeg_build(),
         "summary": {"cases": len(results), "pass": len(ok),
                     "reversed": len(rev), "fail": len(bad)},
@@ -450,6 +520,8 @@ def main():
               f"جانب {r['checks']['need_side_px']} · فوق {r['checks']['need_top_px']}")
         for why in r["reasons"]:
             print(f"   ! {why}")
+        for w in r.get("warnings", []):
+            print(f"   ~ {w}")
     print(f"\nالنتيجة: {len(ok)} صح · {len(rev)} معكوس · {len(bad)} فشل")
     if a.report:
         print(f"التقرير: {a.report}")
