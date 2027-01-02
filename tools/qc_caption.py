@@ -37,6 +37,10 @@ _LEVELS = bytes(0 if i < INK_THRESHOLD else 1 for i in range(256))
 # السطر، وحبره جنب الكلمة بيخلي المطابقة أقل دقة.
 _EDGE_PUNCT = "«»\"'()[]{}<>!?:.,;،؛؟-–—…"
 
+# مسار الرسم اللي بيتقاس: libass (الافتراضي في CK) أو pango (طريق ب).
+RENDERER = "libass"
+_PANGO_SIZE = {}            # حجم معاير لكل ثيم، بيتحسب مرة واحدة
+
 
 def core_of(token):
     """الكلمة من غير ترقيم الأطراف (لو فضيت، نرجّع الكلمة زي ما هي)."""
@@ -192,7 +196,17 @@ def karaoke_of(mk, text, theme):
 
 
 def render_text(mk, text, theme, out_png, work, karaoke=False):
-    """كابشن CK نفسه: build_ass -> ffmpeg/libass -> صورة."""
+    """كابشن CK نفسه: build_ass -> ffmpeg/libass -> صورة، أو Pango لو اتطلب."""
+    if RENDERER == "pango":
+        import pango_caption as pc
+        key = theme.get("name") or "theme"
+        if key not in _PANGO_SIZE:
+            _PANGO_SIZE[key] = mk.calibrate_pango_size(theme, work)
+        size, _calib = _PANGO_SIZE[key]
+        pc.render_line(text, out_png, theme.get("sub_font") or mk.SUB_FAMILY,
+                       size, mk.W, mk.H, int(theme["sub_margin_v"]),
+                       color=mk._rgb01(theme["sub_color"]))
+        return out_png
     lines = karaoke_of(mk, text, theme) if karaoke else None
     ass = mk.build_ass([{"text": text}], [0.0], [3.0], theme, lines)
     ass_p = work / f"{out_png.stem}.ass"
@@ -233,6 +247,12 @@ def measure_case(mk, case, theme, matrix, work):
                 "reasons": ["مفيش كابشن ظاهر في الكادر"], "tokens": [],
                 "expected_order": case["visual_order"], "measured_order": [],
                 "box": None}
+    # حشو ٤px حوالين صندوق السطر: مرجع الكلمة المعزولة ممكن يطلع أطول بـpx
+    # أو اتنين من السطر (حافة الحبر/الـantialiasing)، وساعتها dice بيرجع صفر
+    # لكل المواضع والكلمة تتفشل من غير عيب حقيقي.
+    pad = 4
+    full = (max(0, full[0] - pad), max(0, full[1] - pad),
+            min(lw - 1, full[2] + pad), min(lh - 1, full[3] + pad))
     line, cw, ch = crop(line_bin, lw, full)
 
     tokens = []
@@ -365,10 +385,14 @@ def main():
     ap.add_argument("--report", default=None, help="مسار تقرير القياس (JSON)")
     ap.add_argument("--repo", default=".", help="جذر المستودع")
     ap.add_argument("--keep", default=None, help="مجلد نحفظ فيه الصور الوسيطة")
+    ap.add_argument("--renderer", choices=["libass", "pango"], default="libass",
+                    help="مسار الرسم اللي بيتقاس: libass أو pango")
     ap.add_argument("--require-expected", action="store_true",
                     help="أي حالة مش مطابقة للتوقع تفشل (حتى المعكوسة بالكامل)")
     a = ap.parse_args()
 
+    global RENDERER
+    RENDERER = a.renderer
     matrix = json.loads(Path(a.matrix).read_text(encoding="utf-8"))
     if matrix.get("frozen") is not True:
         sys.exit("المصفوفة لازم تكون frozen: true — توقعات مكتوبة قبل التشغيل")
@@ -416,6 +440,9 @@ def main():
         "run_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "matrix": str(a.matrix),
         "format": fmt,
+        "renderer": a.renderer,
+        "pango": (__import__("pango_caption").versions()
+                  if a.renderer == "pango" else None),
         "ffmpeg": ffmpeg_build(),
         "summary": {"cases": len(results), "pass": len(ok),
                     "reversed": len(rev), "fail": len(bad)},
