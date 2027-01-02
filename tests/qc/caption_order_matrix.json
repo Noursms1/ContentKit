@@ -1,0 +1,78 @@
+{
+  "schema": "contentkit.caption_qc_matrix/1",
+  "frozen": true,
+  "written_at": "2027-01-02",
+  "written_before_run": "التوقعات دي مكتوبة من قاعدة الاتجاه (Unicode Bidirectional Algorithm) قبل أول تشغيل للأداة، مش من صورة طلعت منها. الأداة بتقيس وبتقارن، وما بتعدّلش الملف ده.",
+  "format": "9:16",
+  "max_rows": 1,
+  "min_token_score": 0.55,
+  "direction_margin": 0.05,
+  "platform": {
+    "name": "tiktok_in_feed_9x16",
+    "note": "المنطقة الآمنة في الـin-feed على 1080x1920: 240px فوق، 660px تحت، 120px من كل جانب، وعمود أزرار 180px على اليمين من y=840.",
+    "source": "https://kraftoai.com/tools/tiktok-safe-zone",
+    "top_px": 240,
+    "bottom_px": 660,
+    "side_px": 120
+  },
+  "themes": [
+    {
+      "id": "default",
+      "theme": "night",
+      "enforce_platform": false,
+      "note": "الثيم الافتراضي زي ما هو: بنقيس صندوقه ونقارنه بالمنصة، بس ما بنغيّرش شكله هنا."
+    },
+    {
+      "id": "platform_safe",
+      "theme": {"base": "night", "name": "night_platform_safe", "sub_margin_v": 700},
+      "enforce_platform": true,
+      "note": "نفس الثيم بهامش تحت 700px: لازم يعدّي فحص هامش المنصة."
+    }
+  ],
+  "cases": [
+    {
+      "id": "ar_pure",
+      "title": "عربي خالص",
+      "text": "الأسطى سيد بيفتح دكانه الصبح بدري",
+      "tokens": ["الأسطى", "سيد", "بيفتح", "دكانه", "الصبح", "بدري"],
+      "direction": "rtl",
+      "visual_order": ["بدري", "الصبح", "دكانه", "بيفتح", "سيد", "الأسطى"]
+    },
+    {
+      "id": "ar_western_digits",
+      "title": "أرقام غربية جوّه كلام عربي",
+      "text": "سنة 2027 فيها 39 كلمة",
+      "tokens": ["سنة", "2027", "فيها", "39", "كلمة"],
+      "direction": "rtl",
+      "dirs": {"2027": "digits", "39": "digits"},
+      "visual_order": ["كلمة", "39", "فيها", "2027", "سنة"]
+    },
+    {
+      "id": "ar_hindi_digits",
+      "title": "أرقام هندية جوّه كلام عربي",
+      "text": "سنة ٢٠٢٧ فيها ٣٩ كلمة",
+      "tokens": ["سنة", "٢٠٢٧", "فيها", "٣٩", "كلمة"],
+      "direction": "rtl",
+      "dirs": {"٢٠٢٧": "digits", "٣٩": "digits"},
+      "visual_order": ["كلمة", "٣٩", "فيها", "٢٠٢٧", "سنة"]
+    },
+    {
+      "id": "latin_run",
+      "title": "مقطع لاتيني جوّه كلام عربي",
+      "text": "يعني ChatGPT بيكتب OK",
+      "tokens": ["يعني", "ChatGPT", "بيكتب", "OK"],
+      "direction": "rtl",
+      "dirs": {"ChatGPT": "ltr", "OK": "ltr"},
+      "visual_order": ["OK", "بيكتب", "ChatGPT", "يعني"]
+    },
+    {
+      "id": "punct",
+      "title": "ترقيم وعناوين",
+      "text": "قال: «خلاص!» بعد ٣ أيام",
+      "tokens": ["قال:", "«خلاص!»", "بعد", "٣", "أيام"],
+      "direction": "rtl",
+      "dirs": {"٣": "digits"},
+      "visual_order": ["أيام", "٣", "بعد", "«خلاص!»", "قال:"]
+    }
+  ]
+}
