@@ -77,6 +77,28 @@ if [ $RC -ne 0 ] && [ "$REQUIRE" != "1" ] && [ $RC2 -ne 0 ]; then
   fail "أداة QC" "رجعت $RC — شوف $D/log"
 fi
 
+# ===== انحدار: حالة بلا كابشن ظاهر تفشل بسببها والتشغيل يكمل =====
+BLANK=tests/qc/blank_case_matrix.json
+python3 tools/qc_caption.py --matrix "$BLANK" --report "$D/blank.json" \
+  --repo "$ROOT" >"$D/blank.log" 2>&1
+BRC=$?
+[ $BRC -eq 1 ] && pass "الحالة الفاضية رجّعت فشل (1) مش انهيار" \
+  || fail "الحالة الفاضية" "الكود رجع $BRC — المفروض 1"
+python3 - "$D/blank.json" <<'PYCHECK' && pass "الحالة الفاضية مسجلة فشل والباقي اتقاس" \
+  || fail "انحدار الحالة الفاضية" "التقرير مش فيه الحالتين أو السبب مش مسجل"
+import json, sys
+rep = json.load(open(sys.argv[1], encoding="utf-8"))
+cases = {c["id"]: c for c in rep["cases"]}
+blank = cases.get("blank_caption")
+good = cases.get("ar_pure")
+ok = (blank is not None and blank["verdict"] == "fail"
+      and blank["box"] is None
+      and any("مفيش كابشن" in r for r in blank["reasons"])
+      and good is not None and good.get("box") is not None
+      and good["verdict"] in ("pass", "reversed"))
+sys.exit(0 if ok else 1)
+PYCHECK
+
 # عيّنة من القياس للتوثيق
 grep -c '^\[' "$D/log" >/dev/null 2>&1 && pass "التقرير فيه سطر لكل حالة" \
   || fail "التقرير" "مفيش سطور حالات في اللوج"

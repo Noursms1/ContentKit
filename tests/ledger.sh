@@ -134,4 +134,134 @@ else
   fail "البناء السليم" "فشل — شوف $D/log_ok"
 fi
 
+# ===== ٥. --ledger على مسار الملف الناتج: يترفض قبل الكتابة والملف ما يتغيرش =====
+if [ -f "$D/ok.mp4" ]; then
+  H1=$(sha256sum "$D/ok.mp4" | cut -d' ' -f1)
+  if $RUN "$D/ok.json" "$D/ok.mp4" --silent --ledger "$D/ok.mp4" $FAST \
+      >"$D/log_ledgerpath" 2>&1; then
+    fail "--ledger على MP4" "البناء نجح والمفروض يرفض"
+  else
+    grep -q "مسار الدفتر" "$D/log_ledgerpath" && pass "مسار دفتر = MP4 اترفض برسالة" \
+      || fail "رسالة رفض الدفتر" "مفيش رسالة واضحة — شوف $D/log_ledgerpath"
+  fi
+  H2=$(sha256sum "$D/ok.mp4" | cut -d' ' -f1)
+  [ "$H1" = "$H2" ] && pass "ملف الفيديو الأصلي ما اتغيرش" \
+    || fail "ملف الفيديو اتغير" "الـsha256 اتغير بعد محاولة الكتابة"
+else
+  fail "--ledger على MP4" "مفيش فيديو من الاختبار السابق"
+fi
+
+# ===== ٦. تكميم الفواصل والمشاهد على شبكة الفريمات =====
+python3 - "$ROOT" > "$D/quant.txt" 2>&1 <<'PYQ'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location(
+    "mk", sys.argv[1] + "/templates/explainer_ar/make.py")
+mk = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mk)
+# الخاصية المطلوبة: أقرب شبكة فريمات (فرق ≤ نص فريم) والنتيجة فريم كامل
+bad = []
+for g in (0.35, 0.34, 0.04, 0.12, 0.9, 0.32, 0.37):
+    q = mk.quantize(g)
+    frames = q * 25
+    if abs(frames - round(frames)) > 1e-6 or abs(q - g) > 0.0201:
+        bad.append((g, q))
+print("OK" if not bad else f"BAD {bad}")
+PYQ
+grep -q "^OK" "$D/quant.txt" && pass "تكميم الفواصل على 25fps صح (الفرق ≤ نص فريم والنتيجة فريم كامل)" \
+  || fail "تكميم الفواصل" "$(head -2 "$D/quant.txt")"
+
+# ===== ٧. speech_offset: ملف بيبدأ بكلام ما يتزحلقش =====
+ffmpeg -v error -y -f lavfi -i "sine=f=220:d=2.0:r=48000" -af "apad=pad_dur=1.0" -ac 1 \
+  "$D/speech_first.wav"
+ffmpeg -v error -y -f lavfi -i "anullsrc=r=48000:cl=mono:d=0.5" -f lavfi -i "sine=f=220:d=1.5:r=48000" \
+  -filter_complex "[0:a][1:a]concat=n=2:v=0:a=1[a]" -map "[a]" -ac 1 "$D/silence_first.wav"
+python3 - "$ROOT" "$D" > "$D/offset.txt" 2>&1 <<'PYO'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location(
+    "mk", sys.argv[1] + "/templates/explainer_ar/make.py")
+mk = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mk)
+a = mk.speech_offset(sys.argv[2] + "/speech_first.wav")
+b = mk.speech_offset(sys.argv[2] + "/silence_first.wav")
+ok = abs(a) < 1e-6 and 0.3 < b < 0.55
+print("OK" if ok else f"BAD speech_first={a} silence_first={b}")
+PYO
+grep -q "^OK" "$D/offset.txt" && pass "speech_offset صفر لملف بيبدأ بكلام، و≈0.42 لملف بصمت أول" \
+  || fail "speech_offset" "$(head -2 "$D/offset.txt")"
+
+# ===== ٨. مشاهد كتير: الـtimeline يطابق الناتج بعد التكميم =====
+python3 - "$D" <<'PYJ'
+import json, sys
+d = sys.argv[1]
+scenes = [{"text": f"مشهد رقم {i} في اختبار الفواصل المتعددة."} for i in range(1, 9)]
+json.dump({"scenes": scenes}, open(f"{d}/many.json", "w", encoding="utf-8"), ensure_ascii=False)
+PYJ
+if $RUN "$D/many.json" "$D/many.mp4" --silent $FAST >"$D/log_many" 2>&1; then
+  python3 - "$D/many.durations.json" "$D/many.mp4" <<'PYM' && pass "8 مشاهد: timeline = طول الناتج (±0.05s)" \
+    || fail "مشاهد كتير" "الـtimeline والناتج مش متسقين"
+import json, subprocess, sys
+led = json.load(open(sys.argv[1], encoding="utf-8"))
+out = float(subprocess.check_output(
+    ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+     sys.argv[2]]).decode().strip())
+tl = led["timeline"]["timeline_s"]
+sys.exit(0 if abs(out - tl) <= 0.05 else 1)
+PYM
+else
+  fail "مشاهد كتير" "البناء فشل — شوف $D/log_many"
+fi
+
+# ===== ٩. --require-word-timing: الدفتر ما يفضلش بيقول عدّى =====
+if [ -f "$D/out3.durations.json" ]; then
+  python3 - "$D/out3.durations.json" <<'PYR' && pass "الدفتر بعد الوقوف الصريح: status=stopped والبوابة فاشلة بالسبب" \
+    || fail "دفتر الوقوف الصريح" "الدفتر لسه بيقول عدّى أو السبب مش مسجل"
+import json, sys
+led = json.load(open(sys.argv[1], encoding="utf-8"))
+g = led.get("gate") or {}
+ok = (led.get("status") == "stopped"
+      and g.get("ok") is False
+      and "require-word-timing" in (led.get("stopped") or {}).get("reason", "")
+      and any("require-word-timing" in f for f in g.get("failures", [])))
+sys.exit(0 if ok else 1)
+PYR
+else
+  fail "دفتر الوقوف الصريح" "مفيش دفتر"
+fi
+
+# ===== ١٠. منتج توقيتات مقطوع أو بلا مانيفست مكتمل: يترفض =====
+python3 - "$ROOT" "$D" > "$D/complete.txt" 2>&1 <<'PYP'
+import hashlib, importlib.util, json, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location(
+    "mk", sys.argv[1] + "/templates/explainer_ar/make.py")
+mk = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mk)
+d = Path(sys.argv[2]) / "complete"
+d.mkdir(exist_ok=True)
+mp3 = d / "a.mp3"
+mp3.write_bytes(b"ID3" + b"\x00" * 500)
+words = d / "a.words.jsonl"
+words.write_text("".join(json.dumps({"t": i * 0.3, "d": 0.25, "w": f"w{i}"}) + "\n"
+                         for i in range(4)), encoding="utf-8")
+stamp = hashlib.sha256(mp3.read_bytes()).hexdigest()
+base = {"source": mk.TIMING_SOURCE, "mp3_sha256": stamp, "events": 4,
+        "complete": True}
+cases = {
+    "كامل": (base, True),
+    "بلا مانيفست": (None, False),
+    "complete=false": (dict(base, complete=False), False),
+    "بصمة غلط": (dict(base, mp3_sha256="0" * 64), False),
+    "أحداث مش مطابقة": (dict(base, events=9), False),
+    "مصدر غلط": (dict(base, source="interpolated:0.3s"), False),
+}
+bad = []
+for name, (meta, want) in cases.items():
+    ok, why = mk.timings_complete(meta, mp3, words)
+    if ok != want:
+        bad.append((name, ok, why))
+print("OK" if not bad else f"BAD {bad}")
+PYP
+grep -q "^OK" "$D/complete.txt" && pass "فحص اكتمال المنتج: المانيفست والهاش وعدد الأحداث (6 حالات)" \
+  || fail "فحص اكتمال المنتج" "$(head -3 "$D/complete.txt")"
+
 finish
