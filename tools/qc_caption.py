@@ -180,9 +180,21 @@ def mirror(flat, w, h):
     return bytes(out)
 
 
-def render_text(mk, text, theme, out_png, work):
+def karaoke_of(mk, text, theme):
+    """سطر كاريوكي (\\k) من كلمات النص، بتوقيت متساوي يبدأ عند صفر.
+
+    المسار ده بيتقاس لوحده لأن الرندر بيستخدمه مع --karaoke.
+    """
+    words = [(i * 0.6, i * 0.6 + 0.5, w) for i, w in enumerate(text.split())]
+    line = mk.karaoke_line(words, 0.0, max(3.0, len(words) * 0.6),
+                           theme["accent"], theme["sub_color"])
+    return {0: line}
+
+
+def render_text(mk, text, theme, out_png, work, karaoke=False):
     """كابشن CK نفسه: build_ass -> ffmpeg/libass -> صورة."""
-    ass = mk.build_ass([{"text": text}], [0.0], [3.0], theme)
+    lines = karaoke_of(mk, text, theme) if karaoke else None
+    ass = mk.build_ass([{"text": text}], [0.0], [3.0], theme, lines)
     ass_p = work / f"{out_png.stem}.ass"
     ass_p.write_text(ass, encoding="utf-8")
     run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
@@ -209,8 +221,10 @@ def theme_of(mk, spec):
 def measure_case(mk, case, theme, matrix, work):
     """قياس حالة: ترتيب الكلمات، اتجاهها، وصندوقها — من البكسل."""
     w, h = mk.W, mk.H
+    kara = case.get("style") == "karaoke"
     line_png = render_text(mk, case["text"], theme,
-                           work / f"line_{theme.get('name','t')}_{case['id']}.png", work)
+                           work / f"line_{theme.get('name','t')}_{case['id']}.png", work,
+                           karaoke=kara)
     line_bin, lw, lh = binary_frame(line_png, w, h)
     full = ink_bbox(line_bin, lw, lh)
     if full is None:
