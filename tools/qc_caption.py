@@ -205,6 +205,8 @@ def render_text(mk, text, theme, out_png, work, karaoke=False):
         size, _calib = _PANGO_SIZE[key]
         pc.render_line(text, out_png, theme.get("sub_font") or mk.SUB_FAMILY,
                        size, mk.W, mk.H, int(theme["sub_margin_v"]),
+                       width_margin=int(theme.get("sub_margin_side")
+                                        or mk.SUB_MARGIN_L),
                        color=mk._rgb01(theme["sub_color"]))
         return out_png
     lines = karaoke_of(mk, text, theme) if karaoke else None
@@ -357,11 +359,13 @@ def box_checks(res, theme, matrix):
     style_ok = (lay_v - 12 <= b["bottom"] <= lay_v + round(size * 0.6)
                 and b["left"] >= lay_s - 12 and b["right"] >= lay_s - 12)
     plat = matrix.get("platform") or {}
+    side_safe = (b["left"] >= plat.get("side_px", 0)
+                 and b["right"] >= plat.get("side_px", 0))
     plat_ok = (b["bottom"] >= plat.get("bottom_px", 0)
                and b["left"] >= plat.get("side_px", 0)
                and b["right"] >= plat.get("side_px", 0)
                and b["top"] >= plat.get("top_px", 0))
-    return {"style_ok": style_ok, "platform_ok": plat_ok,
+    return {"style_ok": style_ok, "platform_ok": plat_ok, "side_safe": side_safe,
             "platform": plat.get("name"),
             "need_bottom_px": plat.get("bottom_px"),
             "need_side_px": plat.get("side_px"),
@@ -418,12 +422,21 @@ def main():
                 if not res["checks"]["style_ok"]:
                     res["verdict"] = "fail"
                     res["reasons"].append("صندوق الكابشن مش مطابق لهوامش الستايل")
+                # الهوامش الجانبية: لو الثيم مش مفروض عليه فحص المنصة (compact)
+                # وبرضه طلع بره المنطقة الآمنة جانبيًا، التقرير لازم يقولها —
+                # مش يعدّي ساكت.
+                if not res["checks"]["side_safe"]:
+                    res.setdefault("warnings", []).append(
+                        f"بره منطقة الأمان الجانبية: شمال {res['box']['left']}px · "
+                        f"يمين {res['box']['right']}px "
+                        f"(المطلوب {res['checks'].get('need_side_px')}px)")
                 if res["enforce_platform"] and not res["checks"]["platform_ok"]:
                     res["verdict"] = "fail"
                     res["reasons"].append("صندوق الكابشن خارج هامش المنصة")
             else:
                 # مفيش كابشن = مفيش صندوق يتقاس: الحالة تفشل، والباقي يكمل
                 res["checks"] = {"style_ok": False, "platform_ok": False,
+                                 "side_safe": False,
                                  "platform": (matrix.get("platform") or {}).get("name"),
                                  "need_bottom_px": None, "need_side_px": None,
                                  "need_top_px": None}
@@ -477,6 +490,8 @@ def main():
               f"جانب {r['checks']['need_side_px']} · فوق {r['checks']['need_top_px']}")
         for why in r["reasons"]:
             print(f"   ! {why}")
+        for w in r.get("warnings", []):
+            print(f"   ~ {w}")
     print(f"\nالنتيجة: {len(ok)} صح · {len(rev)} معكوس · {len(bad)} فشل")
     if a.report:
         print(f"التقرير: {a.report}")

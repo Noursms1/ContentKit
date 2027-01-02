@@ -109,6 +109,9 @@ DEFAULT_THEME = {
     # هامش الكابشن من تحت: منطقة أمان TikTok in-feed (٦٦٠px من ١٩٢٠) + هامش.
     # ثيم "compact" بيرجّع الهامش القديم (٢٣٠) لمنصة تانية باختيار صريح.
     "sub_margin_v": 700,
+    # هامش الكابشن من الجانبين: منطقة أمان TikTok ١٢٠px من كل جانب.
+    # ثيم compact بيرجّعه ٨٠ (اختيار صريح) وQC بيقول إنه بره المنطقة الآمنة.
+    "sub_margin_side": 120,
     "sub_color": "&H00FFFFFF",
     "sub_outline": 4,
     "logo": None,               # مسار صورة الشعار
@@ -123,7 +126,7 @@ THEMES = {
     "night": {},
     # هامش الكابشن القديم (٢٣٠px من تحت) لمنصة تانية أو كادر مش عمودي:
     # على 1080x1920 بيقع جوّه أزرار TikTok، فمش افتراضي.
-    "compact": {"name": "compact", "sub_margin_v": 230},
+    "compact": {"name": "compact", "sub_margin_v": 230, "sub_margin_side": 80},
     # المثال ده بيعرض الرقم والعدّاد، عشان يبان الشكل الكامل
     "matrix_example": {"number": True, "counter": True},
     "paper": {
@@ -1095,7 +1098,8 @@ def ass_layout(theme):
     أداة QC بتقارن الصندوق المقيس بالبكسل بالهوامش دي (عشان تتأكد إن الرسم
     بيحترم الستايل)، وبهوامش المنصة، على نفس الكابشن اللي بيتطبع.
     """
-    return {"margin_l": SUB_MARGIN_L, "margin_r": SUB_MARGIN_R,
+    side = int(theme.get("sub_margin_side") or SUB_MARGIN_L)
+    return {"margin_l": side, "margin_r": side,
             "margin_v": int(theme["sub_margin_v"]), "size": int(theme["sub_size"]),
             "alignment": 2, "play_w": W, "play_h": H}
 
@@ -1110,7 +1114,7 @@ def build_ass(scenes, starts, durs, theme, karaoke_lines=None):
     lay = ass_layout(theme)
     family = theme.get("sub_font") or SUB_FAMILY
     outline = int(theme["sub_outline"])
-    margins = f"{SUB_MARGIN_L},{SUB_MARGIN_R},{lay['margin_v']}"
+    margins = f"{lay['margin_l']},{lay['margin_r']},{lay['margin_v']}"
     ass = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}",
         "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
@@ -1912,13 +1916,17 @@ def main():
                     pango_caption.render_line(
                         str(sc["text"]), png, theme.get("sub_font") or SUB_FAMILY,
                         size, W, H, int(theme["sub_margin_v"]),
+                        width_margin=int(theme.get("sub_margin_side")
+                                        or SUB_MARGIN_L),
                         color=_rgb01(theme["sub_color"]))
                     pango_scenes[i] = png
                     if karaoke_on and scene_words.get(i):
                         clips = pango_caption.render_word_clips(
                             str(sc["text"]), work, theme.get("sub_font") or SUB_FAMILY,
                             size, W, H, int(theme["sub_margin_v"]),
-                            _rgb01(theme["accent"]))
+                            _rgb01(theme["accent"]),
+                            width_margin=int(theme.get("sub_margin_side")
+                                             or SUB_MARGIN_L))
                         if len(clips) != len(scene_words[i]):
                             print(f"وقفت البناء: مشهد {i + 1} فيه "
                                   f"{len(scene_words[i])} كلمة موقوتة و{len(clips)} "
