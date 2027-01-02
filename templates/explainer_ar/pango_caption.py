@@ -15,6 +15,7 @@
 كلمة جارة.
 """
 import sys
+from pathlib import Path
 
 # قياس الخط: Pango بياخد وحدات = 1/1024 من البكسل
 SCALE = 1024
@@ -172,6 +173,40 @@ def render_line(text, out_png, family, size_px, W, H, margin_v, width_margin=80,
     surf.write_to_png(out_png)
     return {"png": str(out_png), "x": x, "y": y, "w": lw, "h": lh,
             "layout_origin": (x, y)}
+
+
+def render_word_clips(text, out_dir, family, size_px, W, H, margin_v, color,
+                      width_margin=80, pad=8, bold=False):
+    """كلمة كلمة بنفس الـlayout: PNG صغير لكل كلمة ملونة في صندوقها.
+
+    القصّ من نفس السطر المرسوم (مش رسم الكلمة لوحدها) عشان شكل الحروف
+    المتصلة ما يتغيرش. بيرجّع [{word, png, x, y, w, h}] بإحداثيات الكادر.
+    """
+    Pango, PangoCairo = _gi()
+    import cairo
+    boxes, (lw, lh) = word_boxes(text, family, size_px, W - 2 * width_margin, bold)
+    ox = width_margin
+    oy = max(0, int(H) - int(margin_v) - lh)
+    out = []
+    for n, (word, bx, by, bw, bh) in enumerate(boxes):
+        cw = max(1, int(round(bw)) + 2 * pad)
+        ch = max(1, int(round(bh)) + 2 * pad)
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, cw, ch)
+        ctx = cairo.Context(surf)
+        ctx.set_source_rgba(0, 0, 0, 0)
+        ctx.paint()
+        layout = _layout(Pango, PangoCairo, ctx, text, family, size_px,
+                         W - 2 * width_margin, bold)
+        ctx.translate(-(ox + bx) + pad, -(oy + by) + pad)
+        ctx.move_to(ox, oy)
+        ctx.set_source_rgba(*color)
+        PangoCairo.show_layout(ctx, layout)
+        png = str(Path(out_dir) / f"word{n:02d}.png")
+        surf.write_to_png(png)
+        out.append({"word": word, "png": png,
+                    "x": int(round(ox + bx)) - pad, "y": int(round(oy + by)) - pad,
+                    "w": cw, "h": ch})
+    return out
 
 
 def main():
