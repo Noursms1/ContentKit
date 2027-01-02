@@ -144,12 +144,26 @@ def word_boxes(text, family, size_px, width_px, bold=False):
     for _w, x0, _y, wd, _h in boxes:
         if wd <= 0:
             raise CaptionLayoutError(f"صندوق بعرض صفر: {_w!r}")
-    visual = sorted(boxes, key=lambda b: b[1])
-    for a, b in zip(visual, visual[1:]):
-        overlap = (a[1] + a[3]) - b[1]
-        if overlap > 2.0:
-            raise CaptionLayoutError(
-                f"صناديق متداخلة ({overlap:.1f}px): {a[0]!r} و{b[0]!r}")
+    # السطر الملتف على سطرين بيخلي كلمات في سطور مختلفة تتداخل في x، وده مش
+    # تداخل حقيقي. فبنجمّع الكلمات في سطور الأول (بمركز y) وبعدين نفحص كل سطر.
+    by_y = sorted(boxes, key=lambda b: b[2] + b[4] / 2.0)
+    lines, cur, last = [], [], None
+    for b in by_y:
+        cy, hh = b[2] + b[4] / 2.0, max(1.0, b[4])
+        if last is not None and abs(cy - last) > 0.6 * hh:
+            lines.append(cur)
+            cur = []
+        cur.append(b)
+        last = cy
+    if cur:
+        lines.append(cur)
+    for group in lines:
+        visual = sorted(group, key=lambda b: b[1])
+        for a, b in zip(visual, visual[1:]):
+            overlap = (a[1] + a[3]) - b[1]
+            if overlap > 2.0:
+                raise CaptionLayoutError(
+                    f"صناديق متداخلة ({overlap:.1f}px): {a[0]!r} و{b[0]!r}")
     return boxes, layout.get_pixel_size()
 
 
