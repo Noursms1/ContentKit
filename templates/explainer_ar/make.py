@@ -105,7 +105,9 @@ DEFAULT_THEME = {
     "font": None,               # مسار خط العناصر (None = خط النظام)
     "sub_font": None,           # عيلة خط الترجمة (None = خط عربي من الجهاز)
     "sub_size": 84,
-    "sub_margin_v": 230,
+    # هامش الكابشن من تحت: منطقة أمان TikTok in-feed (٦٦٠px من ١٩٢٠) + هامش.
+    # ثيم "compact" بيرجّع الهامش القديم (٢٣٠) لمنصة تانية باختيار صريح.
+    "sub_margin_v": 700,
     "sub_color": "&H00FFFFFF",
     "sub_outline": 4,
     "logo": None,               # مسار صورة الشعار
@@ -118,6 +120,9 @@ DEFAULT_THEME = {
 
 THEMES = {
     "night": {},
+    # هامش الكابشن القديم (٢٣٠px من تحت) لمنصة تانية أو كادر مش عمودي:
+    # على 1080x1920 بيقع جوّه أزرار TikTok، فمش افتراضي.
+    "compact": {"name": "compact", "sub_margin_v": 230},
     # المثال ده بيعرض الرقم والعدّاد، عشان يبان الشكل الكامل
     "matrix_example": {"number": True, "counter": True},
     "paper": {
@@ -178,8 +183,15 @@ def hex_of(rgb):
     return "0x%02X%02X%02X" % tuple(rgb)
 
 
-def corner_y():
-    """مكان الرقم الصغير: فوق شريط الترجمة بنسبة من ارتفاع الكادر."""
+def corner_y(theme=None):
+    """مكان الرقم الصغير: فوق شريط الترجمة، بيتحرك مع هامش الكابشن.
+
+    الهامش الافتراضي بقى منطقة أمان المنصة (٧٠٠px)، فمكان الرقم القديم
+    (0.64 من الكادر) كان هيقع جوّه الكابشن.
+    """
+    if theme is not None:
+        gap = round(H * 0.115)
+        return max(int(H * 0.30), H - int(theme["sub_margin_v"]) - gap)
     return int(H * 0.64)
 
 
@@ -558,12 +570,12 @@ def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
             f.append(f"drawtext=fontfile={font}:text='{idx:02d}':"
                      f"fontsize={round(H * 0.054)}:"
                      f"fontcolor={accent}:box=1:boxcolor=black@0.35:boxborderw=16:"
-                     f"x={x_num}:y={corner_y()}:alpha='min(1,t/0.35)'")
+                     f"x={x_num}:y={corner_y(T)}:alpha='min(1,t/0.35)'")
         if show_cnt:
             f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':"
                      f"fontsize={round(H * 0.023)}:"
                      f"fontcolor={txt}@0.9:box=1:boxcolor=black@0.35:boxborderw=10:"
-                     f"x={x_num + round(W * 0.146)}:y={corner_y() + round(H * 0.023)}:"
+                     f"x={x_num + round(W * 0.146)}:y={corner_y(T) + round(H * 0.023)}:"
                      f"alpha='min(1,t/0.5)'")
     elif font and (show_num or show_cnt):
         if show_num:

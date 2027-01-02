@@ -145,6 +145,10 @@ cd templates/explainer_ar
 ثيمين جاهزين: `night` (افتراضي) و`paper` (فاتح). و`--theme path.json` لأي ثيم تاني،
 أو مفتاح `"theme"` جوّه السكريبت. الناقص بيتكمل من الافتراضي.
 
+**هامش الكابشن الافتراضي `sub_margin_v: 700`** — ده بيحط الكابشن فوق منطقة أزرار
+TikTok in-feed (اللي بتاخد ٦٦٠px من تحت على 1080×1920). لو بتنشر على منصة تانية
+وعايز الكابشن أقرب للأسفل: `--theme compact` (هامش ٢٣٠px).
+
 مثال كامل جاهز: `samples/theme_matrix.json` + `samples/script_matrix.json`.
 
 **رقم المشهد والعدّاد مطفيين افتراضيًا.** لو عايزهم: `"number": true` و`"counter": true`
