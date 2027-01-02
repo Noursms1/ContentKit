@@ -7,15 +7,17 @@ on:
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    # نسخة مثبتة: /usr/bin/python3.12 موجودة عليها، ودي اللي بتشوف PyGObject
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
-      # مفيش setup-python عن قصد: PyGObject (gi) في أوبونتو بيتبني لبايثون
-      # النظام، ولو استخدمنا بايثون من setup-python موديول gi مش هيتلاقى
-      # ومسار Pango يقف. المشروع نفسه stdlib بس، فبايثون النظام كفاية.
-      - name: تجهيز FFmpeg والخطوط
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: تجهيز FFmpeg والخطوط وحزم Pango
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-core \
@@ -23,11 +25,21 @@ jobs:
             libpangocairo-1.0-0 libraqm0 libfribidi0 libharfbuzz0b libcairo2
           ffmpeg -version | head -1
           fc-list | grep -ci "naskh" || true
-          python3 -c "import gi; print('gi:', gi.__file__)"
-          python3 -m templates.explainer_ar.pango_caption --check
 
       - name: فحص المتطلبات
         run: bash tools/setup.sh
 
       - name: الاختبارات
         run: bash tests/run.sh
+
+      # خطوة Pango بتستخدم بايثون النظام صراحة: PyGObject (gi) في أوبونتو
+      # بيتبني لبايثون النظام، وبايثون setup-python مش بيشوفه. باقي الخطوات
+      # فوق بتفضل على setup-python زي ما هي. المشروع stdlib بس، فمفيش venv.
+      - name: كابشن Pango (بايثون النظام 3.12)
+        run: |
+          /usr/bin/python3.12 -V
+          /usr/bin/python3.12 -c "import gi; print('gi:', gi.__file__)"
+          /usr/bin/python3.12 -m templates.explainer_ar.pango_caption --check
+          /usr/bin/python3.12 tools/qc_caption.py \
+            --matrix tests/qc/caption_order_matrix_v3.json \
+            --report /tmp/qc_pango.json --renderer pango
