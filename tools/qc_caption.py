@@ -292,8 +292,13 @@ def measure_case(mk, case, theme, matrix, work):
     order_ok = order == expected
     reversed_ok = order == list(reversed(expected))
     if not order_ok:
-        verdict = "reversed" if reversed_ok else "fail"
-        if not reversed_ok:
+        if reversed_ok:
+            # العيب المعروف: ترتيب معكوس بالكامل — بس ما بيغطّيش على فشل تاني
+            # (مطابقة ضعيفة، اتجاه مقلوب، سطور زيادة).
+            if verdict == "pass":
+                verdict = "reversed"
+        else:
+            verdict = "fail"
             reasons.append("الترتيب مش زي المتوقع ولا معكوس بالكامل")
 
     lay = mk.ass_layout(theme)
