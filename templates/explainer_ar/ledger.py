@@ -78,6 +78,9 @@ def new(video, mode, tolerance=TOL):
         "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "video": str(video),
         "mode": mode,
+        # prepared → rendered | failed | stopped. الدفتر ما يفضلش بيقول عدّى
+        # لو البناء وقف بعده لأي سبب.
+        "status": "prepared",
         "tolerance_s": float(tolerance),
         "scenes": [],
         "audio": {"raw_s": 0.0, "trimmed_s": 0.0, "silence_trimmed_s": 0.0,
@@ -199,6 +202,16 @@ def gate(led):
     return led["gate"]
 
 
+def stop(led, reason, stage="pre-render"):
+    """البناء وقف صريح بعد ما الدفتر اتكتب: الدفتر يتكتب تاني بحالة stopped."""
+    led["status"] = "stopped"
+    led["stopped"] = {"stage": stage, "reason": str(reason)}
+    led.setdefault("gate", {})
+    led["gate"]["ok"] = False
+    led["gate"].setdefault("failures", []).append(f"وقوف صريح: {reason}")
+    return led
+
+
 def record_output(led, seconds, size=None):
     """طول الناتج بعد الرندر، ومقارنته بالـtimeline."""
     tl = float(led["timeline"]["timeline_s"])
@@ -208,15 +221,19 @@ def record_output(led, seconds, size=None):
         "bytes": size,
     }
     if seconds is None:
+        led["status"] = "failed"
         led["gate"]["ok"] = False
         led["gate"]["failures"].append("مش قادر أقيس طول الناتج (ffprobe فشل)")
         return led["gate"]
     tol = float(led.get("tolerance_s", TOL))
     if abs(float(seconds) - tl) > tol:
+        led["status"] = "failed"
         led["gate"]["ok"] = False
         led["gate"]["failures"].append(
             f"طول الناتج {float(seconds):.2f}s مش مطابق للـtimeline {tl:.2f}s "
             f"(فرق {float(seconds) - tl:+.2f}s > {tol:.2f}s)")
+    else:
+        led["status"] = "rendered"
     return led["gate"]
 
 

@@ -211,4 +211,57 @@ else
   fail "مشاهد كتير" "البناء فشل — شوف $D/log_many"
 fi
 
+# ===== ٩. --require-word-timing: الدفتر ما يفضلش بيقول عدّى =====
+if [ -f "$D/out3.durations.json" ]; then
+  python3 - "$D/out3.durations.json" <<'PYR' && pass "الدفتر بعد الوقوف الصريح: status=stopped والبوابة فاشلة بالسبب" \
+    || fail "دفتر الوقوف الصريح" "الدفتر لسه بيقول عدّى أو السبب مش مسجل"
+import json, sys
+led = json.load(open(sys.argv[1], encoding="utf-8"))
+g = led.get("gate") or {}
+ok = (led.get("status") == "stopped"
+      and g.get("ok") is False
+      and "require-word-timing" in (led.get("stopped") or {}).get("reason", "")
+      and any("require-word-timing" in f for f in g.get("failures", [])))
+sys.exit(0 if ok else 1)
+PYR
+else
+  fail "دفتر الوقوف الصريح" "مفيش دفتر"
+fi
+
+# ===== ١٠. منتج توقيتات مقطوع أو بلا مانيفست مكتمل: يترفض =====
+python3 - "$ROOT" "$D" > "$D/complete.txt" 2>&1 <<'PYP'
+import hashlib, importlib.util, json, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location(
+    "mk", sys.argv[1] + "/templates/explainer_ar/make.py")
+mk = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mk)
+d = Path(sys.argv[2]) / "complete"
+d.mkdir(exist_ok=True)
+mp3 = d / "a.mp3"
+mp3.write_bytes(b"ID3" + b"\x00" * 500)
+words = d / "a.words.jsonl"
+words.write_text("".join(json.dumps({"t": i * 0.3, "d": 0.25, "w": f"w{i}"}) + "\n"
+                         for i in range(4)), encoding="utf-8")
+stamp = hashlib.sha256(mp3.read_bytes()).hexdigest()
+base = {"source": mk.TIMING_SOURCE, "mp3_sha256": stamp, "events": 4,
+        "complete": True}
+cases = {
+    "كامل": (base, True),
+    "بلا مانيفست": (None, False),
+    "complete=false": (dict(base, complete=False), False),
+    "بصمة غلط": (dict(base, mp3_sha256="0" * 64), False),
+    "أحداث مش مطابقة": (dict(base, events=9), False),
+    "مصدر غلط": (dict(base, source="interpolated:0.3s"), False),
+}
+bad = []
+for name, (meta, want) in cases.items():
+    ok, why = mk.timings_complete(meta, mp3, words)
+    if ok != want:
+        bad.append((name, ok, why))
+print("OK" if not bad else f"BAD {bad}")
+PYP
+grep -q "^OK" "$D/complete.txt" && pass "فحص اكتمال المنتج: المانيفست والهاش وعدد الأحداث (6 حالات)" \
+  || fail "فحص اكتمال المنتج" "$(head -3 "$D/complete.txt")"
+
 finish

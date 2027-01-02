@@ -346,6 +346,33 @@ def read_words(path):
     return words
 
 
+def timings_complete(meta, media, words):
+    """هل زوج (صوت + توقيتات) كامل ومطابق؟ وجود الملفات مش دليل.
+
+    الشرط: مانيفست فيه complete: true، ومصدر WordBoundary، وبصمة الصوت مطابقة،
+    وعدد الأحداث في المانيفست = عدد سطور التوقيتات. أي اختلاف = مرفوض.
+    """
+    if not isinstance(meta, dict):
+        return False, "مفيش مانيفست"
+    if meta.get("complete") is not True:
+        return False, "المانيفست مش مكتمل (complete ≠ true)"
+    if meta.get("source") != TIMING_SOURCE:
+        return False, "المصدر مش edge-tts WordBoundary"
+    try:
+        stamp = sha256_file(media)
+    except OSError:
+        return False, "مفيش ملف صوت"
+    if meta.get("mp3_sha256") != stamp:
+        return False, "بصمة الصوت مش مطابقة للمانيفست"
+    got = read_words(words)
+    if not got:
+        return False, "ملف التوقيتات فاضي"
+    events = meta.get("events")
+    if not isinstance(events, int) or events != len(got):
+        return False, f"عدد أحداث المانيفست ({events}) مش عدد التوقيتات ({len(got)})"
+    return True, ""
+
+
 def tts_cache_dir():
     """مجلد زوج (صوت + توقيتات) المخزّن، عشان فشل الشبكة ما يضيّعش شغل ناجح."""
     p = Path(os.environ.get("CONTENTKIT_TTS_CACHE")
@@ -375,16 +402,12 @@ def _cache_get(key, text):
         meta = json.loads(mj.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if meta.get("source") != TIMING_SOURCE:
-        return None
-    if meta.get("mp3_sha256") != sha256_file(mp3):
+    ok, _why = timings_complete(meta, mp3, wj)
+    if not ok:
         return None
     if meta.get("text_sha256") != hashlib.sha256(text.encode("utf-8")).hexdigest():
         return None
-    words = read_words(wj)
-    if not words:
-        return None
-    return {"mp3": mp3, "words": words, "meta": meta}
+    return {"mp3": mp3, "words": read_words(wj), "meta": meta}
 
 
 def _cache_put(key, out_wav, meta):
@@ -430,14 +453,16 @@ def synth_words(text, out_wav, voice, rate):
             time.sleep(2 * attempt)
     else:
         return False, None, last or "الخدمة مردّتش صوت"
-    got = read_words(words)
-    if not got:
-        return False, None, "WordBoundary رجع صفر أحداث"
     meta = {}
     try:
         meta = json.loads(meta_p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         meta = {}
+    complete, why = timings_complete(meta, mp3, words)
+    if not complete:
+        for p in (mp3, words, meta_p):
+            p.unlink(missing_ok=True)
+        return False, None, f"المنتج مرفوض: {why}"
     sh(["ffmpeg", "-y", "-v", "error", "-i", str(mp3), "-ar", "48000", "-ac", "1",
         str(out_wav)])
     meta.update({
@@ -1687,6 +1712,8 @@ def main():
             print(line)
         ledger.write(led_path, led)
         if not led["gate"]["ok"]:
+            led["status"] = "failed"
+            ledger.write(led_path, led)
             print(f"وقفت البناء قبل الرندر — مفيش MP4 من البناء ده. الدفتر: {led_path}")
             if out.exists():
                 print(f"   ملاحظة: {out.name} موجود من بناء قديم، ومسيبه زي ما هو.")
@@ -1697,7 +1724,12 @@ def main():
             msg = (f"مفيش توقيتات WordBoundary لـ{len(no_timing)} مشهد "
                    f"({', '.join(f'{i:02d}' for i in no_timing)})")
             if a.require_word_timing:
+                ledger.stop(led, f"{msg} — --require-word-timing")
+                ledger.write(led_path, led)
                 print(f"وقفت البناء: {msg} — --require-word-timing")
+                print(f"الدفتر اتحدث: {led_path} (status: stopped)")
+                if a.keep:
+                    print(f"ملفات الشغل: {work}")
                 sys.exit(1)
             print(f"   تنبيه: {msg} — كابشن جمل، من غير كاريوكي")
 
