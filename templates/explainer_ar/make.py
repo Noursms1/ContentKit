@@ -21,6 +21,11 @@ import argparse, concurrent.futures, hashlib, json, os, shutil, subprocess, sys,
 import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
+# أدوات القالب نفسها (دفتر المدد). بنضيف مجلد الملف نفسه عشان الاستيراد يشتغل
+# كمان لما make.py يتستدعى كـmodule من أدوات QC أو من الاختبارات.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ledger          # noqa: E402  (بعد تعديل sys.path)
+
 FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
@@ -100,7 +105,9 @@ DEFAULT_THEME = {
     "font": None,               # مسار خط العناصر (None = خط النظام)
     "sub_font": None,           # عيلة خط الترجمة (None = خط عربي من الجهاز)
     "sub_size": 84,
-    "sub_margin_v": 230,
+    # هامش الكابشن من تحت: منطقة أمان TikTok in-feed (٦٦٠px من ١٩٢٠) + هامش.
+    # ثيم "compact" بيرجّع الهامش القديم (٢٣٠) لمنصة تانية باختيار صريح.
+    "sub_margin_v": 700,
     "sub_color": "&H00FFFFFF",
     "sub_outline": 4,
     "logo": None,               # مسار صورة الشعار
@@ -113,6 +120,9 @@ DEFAULT_THEME = {
 
 THEMES = {
     "night": {},
+    # هامش الكابشن القديم (٢٣٠px من تحت) لمنصة تانية أو كادر مش عمودي:
+    # على 1080x1920 بيقع جوّه أزرار TikTok، فمش افتراضي.
+    "compact": {"name": "compact", "sub_margin_v": 230},
     # المثال ده بيعرض الرقم والعدّاد، عشان يبان الشكل الكامل
     "matrix_example": {"number": True, "counter": True},
     "paper": {
@@ -173,9 +183,31 @@ def hex_of(rgb):
     return "0x%02X%02X%02X" % tuple(rgb)
 
 
-def corner_y():
-    """مكان الرقم الصغير: فوق شريط الترجمة بنسبة من ارتفاع الكادر."""
+def corner_y(theme=None):
+    """مكان الرقم الصغير: فوق شريط الترجمة، بيتحرك مع هامش الكابشن.
+
+    الهامش الافتراضي بقى منطقة أمان المنصة (٧٠٠px)، فمكان الرقم القديم
+    (0.64 من الكادر) كان هيقع جوّه الكابشن.
+    """
+    if theme is not None:
+        gap = round(H * 0.115)
+        return max(int(H * 0.30), H - int(theme["sub_margin_v"]) - gap)
     return int(H * 0.64)
+
+
+FPS = 25          # معدل الفريمات لكل المشاهد والفاصل
+
+
+def quantize(seconds):
+    """أقرب مدة ممكنة على شبكة الفريمات (الفيديو بيتقطع فريمات كاملة).
+
+    من غير كده الـtimeline بيحسب 0.35s للفاصل وffmpeg بيرندر 9 فريمات =
+    0.36s، فالكابشن بيتزحزح عن الصورة 0.01s لكل فاصل (0.3s على 30 فاصل)
+    والدفتر بيقول تمام.
+    """
+    # نص لفوق بشكل ثابت (round في بايثون بيقرّب للزوجي: 22.5 → 22)
+    frames = max(1, int(float(seconds) * FPS + 0.5))
+    return round(frames / FPS, 4)
 
 
 def sh(cmd, **kw):
@@ -189,12 +221,69 @@ def dur(p):
     ).decode().strip())
 
 
-def trim_silence(src, dst, lead=0.08, tail=0.12):
+# الصمت اللي بنسيبه في أول وآخر المقطع بعد القص (باقي trim_silence).
+LEAD_KEEP = 0.08
+TAIL_KEEP = 0.12
+
+
+def trim_silence(src, dst, lead=LEAD_KEEP, tail=TAIL_KEEP):
     """قص الصمت من أول وآخر المقطع الصوتي."""
     sh(["ffmpeg", "-y", "-v", "error", "-i", src, "-af",
         f"silenceremove=start_periods=1:start_threshold=-40dB:start_silence={lead},"
         f"areverse,silenceremove=start_periods=1:start_threshold=-40dB:start_silence={tail},areverse",
         "-ar", "48000", "-ac", "1", dst])
+
+
+def silence_bounds(wav):
+    """الصمت المقيس في الملف الخام، وده اللي القص بيشيله فعلاً.
+
+    بيرجع dict فيه الطول الكلي، ونهاية أول صمت، وبداية آخر صمت، واللي المفروض
+    يتشال من الأول والآخر بعد ما نسيب LEAD_KEEP وTAIL_KEEP. دفتر المدد بيقارن
+    اللي اتشال فعلاً باللي اتقاس، فأي فرق يبان كفقد غير مفسّر.
+    """
+    total = dur(wav)
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(wav), "-af",
+                              "silencedetect=noise=-40dB:d=0.05", "-f", "null", "-"],
+                             capture_output=True, text=True).stderr
+    except (OSError, subprocess.SubprocessError):
+        return {"total": total, "lead_trimmed": 0.0, "tail_trimmed": 0.0,
+                "lead_end": 0.0, "tail_start": total}
+    starts, ends = [], []
+    for line in out.splitlines():
+        if "silence_start:" in line:
+            try:
+                starts.append(float(line.split("silence_start:")[1].split("|")[0]))
+            except (IndexError, ValueError):
+                continue
+        elif "silence_end:" in line:
+            try:
+                ends.append(float(line.split("silence_end:")[1].split("|")[0]))
+            except (IndexError, ValueError):
+                continue
+    lead_end = ends[0] if (starts and ends and abs(starts[0]) < 1e-6) else 0.0
+    tail_start = total
+    if starts:
+        # آخر صمت لو بيوصل لآخر الملف يبقى وقفة بعد الكلام
+        last_end = ends[-1] if len(ends) >= len(starts) else total
+        if last_end >= total - 0.05:
+            tail_start = starts[-1]
+    return {
+        "total": round(total, 4),
+        "lead_end": round(lead_end, 4),
+        "tail_start": round(tail_start, 4),
+        "lead_trimmed": round(max(0.0, lead_end - LEAD_KEEP), 4),
+        "tail_trimmed": round(max(0.0, total - tail_start - TAIL_KEEP), 4),
+    }
+
+
+def sha256_file(p):
+    """بصمة الملف: بيها بنربط التوقيتات بالصوت اللي اتقالت عليه."""
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _grow(y, h, color, anim, steps=16, hold=False):
@@ -233,41 +322,229 @@ def venv_python():
     return None
 
 
+# مصدر التوقيت الوحيد المسموح. أي حاجة تانية (interpolation بمعدل كلمة/ثانية،
+# توقيت مقدّر من عدد الكلمات، أو ملف SRT قديم) مرفوضة: إما WordBoundary
+# متخزّن مع بصمة الصوت، أو مفيش توقيتات خالص.
+TIMING_SOURCE = "edge-tts:WordBoundary"
+
+
+def read_words(path):
+    """[(start, end, word)] من ملف jsonl بتاع WordBoundary."""
+    words = []
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return words
+    for ln in raw.splitlines():
+        if not ln.strip():
+            continue
+        try:
+            d = json.loads(ln)
+            words.append((float(d["t"]), float(d["t"]) + float(d["d"]), str(d["w"])))
+        except (ValueError, KeyError, TypeError):
+            continue
+    return words
+
+
+def timings_complete(meta, media, words):
+    """هل زوج (صوت + توقيتات) كامل ومطابق؟ وجود الملفات مش دليل.
+
+    الشرط: مانيفست فيه complete: true، ومصدر WordBoundary، وبصمة الصوت مطابقة،
+    وعدد الأحداث في المانيفست = عدد سطور التوقيتات. أي اختلاف = مرفوض.
+    """
+    if not isinstance(meta, dict):
+        return False, "مفيش مانيفست"
+    if meta.get("complete") is not True:
+        return False, "المانيفست مش مكتمل (complete ≠ true)"
+    if meta.get("source") != TIMING_SOURCE:
+        return False, "المصدر مش edge-tts WordBoundary"
+    try:
+        stamp = sha256_file(media)
+    except OSError:
+        return False, "مفيش ملف صوت"
+    if meta.get("mp3_sha256") != stamp:
+        return False, "بصمة الصوت مش مطابقة للمانيفست"
+    got = read_words(words)
+    if not got:
+        return False, "ملف التوقيتات فاضي"
+    events = meta.get("events")
+    if not isinstance(events, int) or events != len(got):
+        return False, f"عدد أحداث المانيفست ({events}) مش عدد التوقيتات ({len(got)})"
+    return True, ""
+
+
+def tts_cache_dir():
+    """مجلد زوج (صوت + توقيتات) المخزّن، عشان فشل الشبكة ما يضيّعش شغل ناجح."""
+    p = Path(os.environ.get("CONTENTKIT_TTS_CACHE")
+             or (Path.home() / ".cache" / "contentkit" / "tts"))
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return p
+
+
+def tts_key(text, voice, rate):
+    return hashlib.sha256(f"{voice}|{rate}|{text}".encode("utf-8")).hexdigest()[:32]
+
+
+def _cache_get(key, text):
+    """الزوج المخزّن بنفس الطلب، لو بصمته سليمة. البصمة الغلط = مفيش زوج."""
+    d = tts_cache_dir()
+    if not d:
+        return None
+    mp3 = d / f"{key}.mp3"
+    wj = d / f"{key}.words.jsonl"
+    mj = d / f"{key}.meta.json"
+    if not (mp3.exists() and wj.exists() and mj.exists()):
+        return None
+    try:
+        meta = json.loads(mj.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    ok, _why = timings_complete(meta, mp3, wj)
+    if not ok:
+        return None
+    if meta.get("text_sha256") != hashlib.sha256(text.encode("utf-8")).hexdigest():
+        return None
+    return {"mp3": mp3, "words": read_words(wj), "meta": meta}
+
+
+def _cache_put(key, out_wav, meta):
+    """حفظ الزوج بعد نجاح التوليد (الصوت والتوقيتات والبصمة مع بعض)."""
+    d = tts_cache_dir()
+    if not d:
+        return
+    mp3 = out_wav.with_suffix(".mp3")
+    words = out_wav.with_suffix(".words.jsonl")
+    meta_p = out_wav.with_suffix(".words.meta.json")
+    try:
+        shutil.copyfile(mp3, d / f"{key}.mp3")
+        shutil.copyfile(words, d / f"{key}.words.jsonl")
+        shutil.copyfile(meta_p, d / f"{key}.meta.json")
+    except OSError:
+        pass                      # الكاش رفاهية: فشله ما يوقفش البناء
+
+
 def synth_words(text, out_wav, voice, rate):
-    """صوت + توقيت كل كلمة عن طريق tools/tts_words.py. بيرجع True لو نجح."""
+    """صوت + توقيت WordBoundary، ومعاهم بصمة الصوت في ملف ميتا.
+
+    بيرجع (ok, meta, سبب الفشل). التوقيتات ما تنفعش غير مع الصوت اللي اتولدت
+    منه: البصمة بتتكتب في الميتا وبتتحقق قبل أي استخدام.
+    """
     py = venv_python()
     script = REPO / "tools" / "tts_words.py"
     if not py or not script.exists():
-        return False
+        return False, None, "edge-tts مش متجهّز (bash tools/tts_setup.sh)"
     mp3 = out_wav.with_suffix(".mp3")
     words = out_wav.with_suffix(".words.jsonl")
-    r = subprocess.run([py, str(script), text, voice, rate, str(mp3), str(words)],
-                       capture_output=True)
-    if not (mp3.exists() and mp3.stat().st_size > 0 and words.exists()):
-        return False
+    meta_p = out_wav.with_suffix(".words.meta.json")
+    for p in (mp3, words, meta_p):
+        p.unlink(missing_ok=True)
+    last = ""
+    for attempt in range(1, 4):          # الخدمة بتقطع كتير: ٣ محاولات
+        r = subprocess.run([py, str(script), text, voice, rate, str(mp3),
+                            str(words), str(meta_p)], capture_output=True)
+        if mp3.exists() and mp3.stat().st_size > 0 and words.exists():
+            break
+        last = ((r.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+                or [""])[-1]
+        if attempt < 3:
+            time.sleep(2 * attempt)
+    else:
+        return False, None, last or "الخدمة مردّتش صوت"
+    meta = {}
+    try:
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    complete, why = timings_complete(meta, mp3, words)
+    if not complete:
+        for p in (mp3, words, meta_p):
+            p.unlink(missing_ok=True)
+        return False, None, f"المنتج مرفوض: {why}"
     sh(["ffmpeg", "-y", "-v", "error", "-i", str(mp3), "-ar", "48000", "-ac", "1",
         str(out_wav)])
-    mp3.unlink(missing_ok=True)
-    return True
+    meta.update({
+        "source": TIMING_SOURCE,
+        "mp3_sha256": sha256_file(mp3),
+        "wav_sha256": sha256_file(out_wav),
+        "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "voice": voice, "rate": rate, "events": len(got),
+    })
+    meta_p.write_text(json.dumps(meta, ensure_ascii=False) + "\n", encoding="utf-8")
+    return True, meta, ""
 
 
-def synth(text, out_wav, voice, rate, want_words=False):
-    """نص -> ملف WAV بتعليق صوتي (edge-tts ثم ffmpeg)."""
-    if want_words and synth_words(text, out_wav, voice, rate):
-        return
+def synthesize_scene(text, out_wav, voice, rate):
+    """(توقيتات, ميتا) للمشهد، ومفيش توقيتات مخترعة في أي مسار.
+
+    لو التوليد فشل: زوج مخزّن بنفس الطلب وبصمة سليمة، وإلا صوت من غير توقيتات
+    (كابشن جمل). الكاريوكي بيتقفل لوحده، والـ--require-word-timing بيوقف البناء.
+    """
+    key = tts_key(text, voice, rate)
+    ok, meta, why = synth_words(text, out_wav, voice, rate)
+    if ok:
+        _cache_put(key, out_wav, meta)
+        return read_words(out_wav.with_suffix(".words.jsonl")), meta
+    cached = _cache_get(key, text)
+    if cached:
+        print(f"   تنبيه: التوليد فشل ({why}) — باستخدام الزوج المخزّن بنفس بصمة "
+              f"الصوت {cached['meta'].get('wav_sha256', '')[:12]}…")
+        sh(["ffmpeg", "-y", "-v", "error", "-i", str(cached["mp3"]), "-ar", "48000",
+            "-ac", "1", str(out_wav)])
+        meta = dict(cached["meta"], note="من الكاش بعد فشل الشبكة")
+        return cached["words"], meta
+    synth(text, out_wav, voice, rate)      # صوت بس، وبيفشل بصوت عالي لو الخدمة واقعة
+    return [], {"source": None,
+                "note": f"مفيش WordBoundary ({why}) — كابشن جمل، من غير توقيتات كلمات"}
+
+
+def read_sidecar_timings(src_wav, text):
+    """توقيتات جاهزة جنب تسجيلك: لازم WordBoundary + بصمة الصوت، وإلا مرفوضة."""
+    src_wav = Path(src_wav)
+    words_p = src_wav.with_suffix(".words.jsonl")
+    meta_p = src_wav.with_suffix(".words.meta.json")
+    if not words_p.exists():
+        return [], {"source": None, "note": "مفيش توقيتات كلمات جنب التسجيل"}
+    words = read_words(words_p)
+    if not words:
+        return [], {"source": None, "note": "ملف التوقيتات فاضي"}
+    try:
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return [], {"source": None,
+                    "note": "توقيتات من غير بصمة صوت (مفيش .words.meta.json) — مرفوضة"}
+    if meta.get("source") != TIMING_SOURCE:
+        return [], {"source": None,
+                    "note": "مصدر التوقيتات مش WordBoundary — مرفوضة"}
+    stamp = meta.get("audio_sha256") or meta.get("wav_sha256")
+    if not stamp or stamp != sha256_file(src_wav):
+        return [], {"source": None,
+                    "note": "بصمة الصوت مش مطابقة للتوقيتات — مرفوضة (الصوت اتغير)"}
+    want = meta.get("text_sha256")
+    if want and want != hashlib.sha256(str(text).encode("utf-8")).hexdigest():
+        return [], {"source": None, "note": "التوقيتات لنص تاني — مرفوضة"}
+    return words, meta
+
+
+def synth(text, out_wav, voice, rate):
+    """نص -> ملف WAV بتعليق صوتي (edge-tts ثم ffmpeg).
+
+    الصوت بس: مفيش توقيتات من هنا. التوقيتات من synthesize_scene
+    (WordBoundary + بصمة الصوت)، عشان ما يبقاش فيه مصدر توقيت تاني.
+    """
     exe = edge_bin()
     if not exe:
         sys.exit("محتاج تعليق صوتي: شغّل  bash tools/tts_setup.sh  مرة واحدة، "
                  "أو استخدم --audio-dir بتسجيلك، أو --silent من غير صوت.")
     txt = out_wav.with_suffix(".txt")
     mp3 = out_wav.with_suffix(".mp3")
-    word_srt = out_wav.with_suffix(".words.srt")
     txt.write_text(text, encoding="utf-8")
     last = ""
     for attempt in range(1, 4):          # الخدمة بتقطع أحيانًا: ٣ محاولات
         r = subprocess.run([str(exe), "--voice", voice, "--rate", rate,
-                            "--file", str(txt), "--write-media", str(mp3),
-                            "--write-subtitles", str(word_srt)],
+                            "--file", str(txt), "--write-media", str(mp3)],
                            capture_output=True)
         if mp3.exists() and mp3.stat().st_size > 0:
             break
@@ -333,12 +610,12 @@ def scene_video(path, idx, total, secs, image=None, motion=0, crop_top=0.0,
             f.append(f"drawtext=fontfile={font}:text='{idx:02d}':"
                      f"fontsize={round(H * 0.054)}:"
                      f"fontcolor={accent}:box=1:boxcolor=black@0.35:boxborderw=16:"
-                     f"x={x_num}:y={corner_y()}:alpha='min(1,t/0.35)'")
+                     f"x={x_num}:y={corner_y(T)}:alpha='min(1,t/0.35)'")
         if show_cnt:
             f.append(f"drawtext=fontfile={font}:text='{idx:02d} / {total:02d}':"
                      f"fontsize={round(H * 0.023)}:"
                      f"fontcolor={txt}@0.9:box=1:boxcolor=black@0.35:boxborderw=10:"
-                     f"x={x_num + round(W * 0.146)}:y={corner_y() + round(H * 0.023)}:"
+                     f"x={x_num + round(W * 0.146)}:y={corner_y(T) + round(H * 0.023)}:"
                      f"alpha='min(1,t/0.5)'")
     elif font and (show_num or show_cnt):
         if show_num:
@@ -702,32 +979,7 @@ def ass_color(hexcolor, alpha="00"):
     return f"&H{alpha}{h[4:6]}{h[2:4]}{h[0:2]}".upper()
 
 
-def srt_words(path):
-    """كلمات edge-tts من ملف SRT اللي بيكتبه --write-subtitles: [(start, end, word)]."""
-    words = []
-    try:
-        raw = Path(path).read_text(encoding="utf-8-sig")
-    except OSError:
-        return words
-
-    def t2s(x):
-        h, m, rest = x.split(":")
-        sec, ms = rest.split(",")
-        return int(h) * 3600 + int(m) * 60 + int(sec) + int(ms) / 1000
-
-    for block in raw.replace("\r", "").split("\n\n"):
-        lines = [ln for ln in block.split("\n") if ln.strip()]
-        if len(lines) < 2 or "-->" not in lines[1]:
-            continue
-        a, b = lines[1].split("-->")
-        text = " ".join(lines[2:]).strip()
-        if not text:
-            continue
-        words.append((t2s(a.strip()), t2s(b.strip()), text))
-    return words
-
-
-def tail_pause(raw_wav, keep_tail=0.12):
+def tail_pause(raw_wav, keep_tail=TAIL_KEEP):
     """طول السكوت بعد آخر كلمة في المقطع الأصلي (قبل القص).
 
     بناخد آخر سكوت في الملف: لو بيمتد لآخره يبقى ده وقفة بعد الكلام.
@@ -761,14 +1013,24 @@ def speech_offset(raw_wav):
                              capture_output=True, text=True).stderr
     except (OSError, subprocess.SubprocessError):
         return 0.0
+    starts, ends = [], []
     for line in out.splitlines():
-        if "silence_end:" in line:
+        if "silence_start:" in line:
             try:
-                end = float(line.split("silence_end:")[1].split("|")[0].strip())
+                starts.append(float(line.split("silence_start:")[1].split("|")[0]))
             except (IndexError, ValueError):
-                return 0.0
-            return max(0.0, end - 0.08)     # trim_silence بيسيب ٠.٠٨ ث قبل الكلام
-    return 0.0
+                continue
+        elif "silence_end:" in line:
+            try:
+                ends.append(float(line.split("silence_end:")[1].split("|")[0]))
+            except (IndexError, ValueError):
+                continue
+    # أول silence_end هو نهاية الصمت الأول بس لو الصمت فعلاً بيبدأ من أول
+    # الملف. لو الملف بيبدأ بكلام، أول silence_end نهاية وقفة جوّه الكلام،
+    # وطرحها بيزحزح كل التوقيتات (وكان بيوقف بناء سليم في البوابة).
+    if not (starts and ends and abs(starts[0]) < 1e-6):
+        return 0.0
+    return max(0.0, ends[0] - LEAD_KEEP)     # trim_silence بيسيب LEAD_KEEP قبل الكلام
 
 
 def karaoke_line(words, scene_start, scene_end, accent, text_color):
@@ -819,6 +1081,60 @@ def write_srt(path, scenes, starts, durs):
     # UTF-8 من غير BOM: libass وVLC وYouTube بيفهموه، والـBOM بيطلع مربع في الأول
     path.write_text("\n".join(cues), encoding="utf-8", newline="\n")
     return path
+
+
+# هوامش الترجمة الجانبية في الـASS (المحاذاة ٢ = تحت في النص).
+SUB_MARGIN_L = 80
+SUB_MARGIN_R = 80
+
+
+def ass_layout(theme):
+    """مواضع الكابشن اللي الـASS بيطلبها: هوامش وقياس ومحاذاة.
+
+    أداة QC بتقارن الصندوق المقيس بالبكسل بالهوامش دي (عشان تتأكد إن الرسم
+    بيحترم الستايل)، وبهوامش المنصة، على نفس الكابشن اللي بيتطبع.
+    """
+    return {"margin_l": SUB_MARGIN_L, "margin_r": SUB_MARGIN_R,
+            "margin_v": int(theme["sub_margin_v"]), "size": int(theme["sub_size"]),
+            "alignment": 2, "play_w": W, "play_h": H}
+
+
+def build_ass(scenes, starts, durs, theme, karaoke_lines=None):
+    """سطور الترجمة (ASS) من نفس بيانات البناء.
+
+    دي الطريقة الوحيدة اللي الكابشن بيتكتب بيها: الرندر بيستدعيها، وأداة
+    QC (tools/qc_caption.py) بتستدعيها كمان عشان تفحص نفس الكابشن اللي بيتطبع،
+    مش نسخة تانية منه.
+    """
+    lay = ass_layout(theme)
+    family = theme.get("sub_font") or SUB_FAMILY
+    outline = int(theme["sub_outline"])
+    margins = f"{SUB_MARGIN_L},{SUB_MARGIN_R},{lay['margin_v']}"
+    ass = [
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}",
+        "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
+        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        (f"Style: Default,{family},{lay['size']},{theme['sub_color']},&H00FFFFFF,"
+         f"&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,{outline},0,2,{margins},1"),
+        (f"Style: Karaoke,{family},{lay['size']},{ass_color(theme['accent'])},"
+         f"{theme['sub_color']},&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,"
+         f"{outline},0,2,{margins},1"),
+        "", "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    for i, sc in enumerate(scenes):
+        # الترجمة تفضل لحد آخر المشهد (بما فيه الوقفة) عشان الشاشة ما تفضلش فاضية
+        line = (karaoke_lines or {}).get(i)
+        if line:
+            a0, b0, body = line
+            ass.append(f"Dialogue: 0,{ass_time(a0)},{ass_time(b0)},Karaoke,,0,0,0,,{body}")
+        else:
+            ass.append(f"Dialogue: 0,{ass_time(starts[i])},"
+                       f"{ass_time(starts[i] + durs[i])},Default,,0,0,0,,{sc['text']}")
+    return "\n".join(ass)
 
 
 # ===== موسيقى خلفية =====
@@ -1047,6 +1363,34 @@ def validate(data, scenes):
     return registry
 
 
+def resolve_ledger_path(a, out, srt_out):
+    """مسار دفتر المدد، مع رفض أي مسار بيطابق ملف من ملفات البناء.
+
+    الكتابة على MP4 أو SRT أو أي مدخل = فقد ملف، فبترفض قبل ما تكتب أي حاجة.
+    """
+    p = Path(a.ledger).expanduser() if a.ledger else out.with_suffix(".durations.json")
+    target = p.resolve()
+    protected = {out.resolve()}
+    if srt_out:
+        protected.add(Path(srt_out).expanduser().resolve())
+    for key in ("script", "from_text", "source", "music", "theme", "image_cache"):
+        v = getattr(a, key, None)
+        if v:
+            try:
+                protected.add(Path(v).expanduser().resolve())
+            except (OSError, ValueError):
+                continue
+    if a.audio_dir:
+        for f in Path(a.audio_dir).expanduser().glob("s*.wav"):
+            protected.add(f.resolve())
+    if target in protected:
+        raise BadScript(
+            f"مسار الدفتر {p} هو نفسه ملف من ملفات البناء ({target.name}). "
+            f"الكتابة فوقه تفقد الملف، فاترفض قبل أي كتابة. اختار مسار تاني "
+            f"لـ--ledger.")
+    return p
+
+
 def check_audio_dir(a, total):
     """ملفات التسجيل: رسالة واضحة بأول مشهد ناقص بدل ما تقع في نص الشغل."""
     if not a.audio_dir:
@@ -1134,6 +1478,10 @@ def main():
                     help="ثيم بالاسم (night, paper) أو مسار ملف JSON، أو سايبه فاضي "
                          "لو الثيم جوّه السكريبت")
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--ledger", default=None,
+                    help="مسار دفتر المدد (افتراضي: جنب الفيديو بنفس الاسم)")
+    ap.add_argument("--require-word-timing", action="store_true",
+                    help="يقف لو مفيش توقيتات WordBoundary بدل ما يرجع لكابشن جمل")
     a = ap.parse_args()
 
     global SCRIPT_DIR
@@ -1233,6 +1581,7 @@ def main():
     srt_out = None
     if not a.no_srt:
         srt_out = Path(a.srt).expanduser() if a.srt else out.with_suffix(".srt")
+    led_path = resolve_ledger_path(a, out, srt_out)
     cache = Path(a.image_cache) if a.image_cache else SCRIPT_DIR / "assets" / "images"
     cache.mkdir(parents=True, exist_ok=True)
     mpath = cache / "manifest.json"
@@ -1253,35 +1602,30 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="explainer_"))
     try:
         print(f"1/4 صوت {len(scenes)} مشهد")
+        mode = ("audio-dir" if a.audio_dir
+                else ("tts" if (a.tts and not a.silent) else "silent"))
         wavs, aud = [], []
         scene_words = {}
+        entries = []                      # سطور دفتر المدد
+        no_timing = []                    # مشاهد اتطلب لها كاريوكي ومفيش توقيت
         lex_hits = [0]
         auto_hits = [0]
         pauses = []
         auto_edit = bool(a.auto_edit)
         for i, sc in enumerate(scenes, 1):
             w = work / f"s{i:02d}.wav"
+            raw_src = None
+            words, tmeta = [], {"source": None, "note": "بناء صامت: مفيش صوت"}
             if a.audio_dir:
-                src = Path(a.audio_dir).expanduser() / f"s{i:02d}.wav"
-                trim_silence(src, w)
-                # كاريوكي من مجلد صوت جاهز: لو جنب الملف sNN.words.jsonl
-                if karaoke_on:
-                    jf = src.with_suffix(".words.jsonl")
-                    ws = []
-                    if jf.exists():
-                        for ln in jf.read_text(encoding="utf-8").splitlines():
-                            try:
-                                d0 = json.loads(ln)
-                                ws.append((float(d0["t"]), float(d0["t"]) + float(d0["d"]),
-                                           str(d0["w"])))
-                            except (ValueError, KeyError):
-                                continue
-                    if ws:
-                        off = speech_offset(src)
-                        scene_words[i - 1] = [(max(0.0, t0 - off), max(0.0, t1 - off), t)
-                                              for t0, t1, t in ws]
+                raw_src = Path(a.audio_dir).expanduser() / f"s{i:02d}.wav"
+                words, tmeta = read_sidecar_timings(raw_src, sc["text"])
+                trim_silence(raw_src, w)
+                if words:
+                    off = speech_offset(raw_src)
+                    words = [(max(0.0, t0 - off), max(0.0, t1 - off), t)
+                             for t0, t1, t in words]
             elif a.tts and not a.silent:
-                raw = work / f"s{i:02d}.raw.wav"
+                raw_src = work / f"s{i:02d}.raw.wav"
                 tts_text, n_lex = (tashkeel.apply_lexicon(sc["text"], lexicon)
                                    if tashkeel else (sc["text"], 0))
                 if n_lex:
@@ -1289,38 +1633,39 @@ def main():
                 if a.tashkeel == "auto" and not a.silent:
                     tts_text = tashkeel.auto_vocalise(tts_text)
                     auto_hits[0] += 1
-                synth(tts_text, raw, a.voice, a.rate, want_words=karaoke_on)
-                trim_silence(raw, w)
-                if karaoke_on:
-                    jf = raw.with_suffix(".words.jsonl")
-                    ws = []
-                    if jf.exists():
-                        for ln in jf.read_text(encoding="utf-8").splitlines():
-                            try:
-                                d = json.loads(ln)
-                                ws.append((float(d["t"]), float(d["t"]) + float(d["d"]),
-                                           str(d["w"])))
-                            except (ValueError, KeyError):
-                                continue
-                        jf.unlink(missing_ok=True)
-                    if ws:
-                        off = speech_offset(raw)
-                        scene_words[i - 1] = [(max(0.0, t0 - off), max(0.0, t1 - off), t)
-                                              for t0, t1, t in ws]
-                    else:
-                        print(f"   مشهد {i:02d}: مفيش توقيتات كلمات، الترجمة عادية")
+                words, tmeta = synthesize_scene(tts_text, raw_src, a.voice, a.rate)
+                trim_silence(raw_src, w)
+                if words:
+                    off = speech_offset(raw_src)
+                    words = [(max(0.0, t0 - off), max(0.0, t1 - off), t)
+                             for t0, t1, t in words]
             else:
                 secs = max(1.5, len(sc["text"].split()) / 2.6 + 0.6)
                 sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
                     f"anullsrc=r=48000:cl=mono:d={secs:.2f}", w])
+            if words and karaoke_on:
+                scene_words[i - 1] = words
+            elif karaoke_on:
+                no_timing.append(i)
             wavs.append(w)
             aud.append(dur(w))
+            bounds = silence_bounds(raw_src) if raw_src else None
+            if words:
+                tmeta = dict(tmeta, audio_sha256=sha256_file(raw_src))
+            entries.append(ledger.scene(
+                i, sc["text"],
+                raw_s=bounds["total"] if bounds else None,
+                trimmed_s=aud[-1],
+                lead_s=bounds["lead_trimmed"] if bounds else 0.0,
+                tail_s=bounds["tail_trimmed"] if bounds else 0.0,
+                tail_pause_s=(tail_pause(raw_src) if (raw_src and auto_edit) else None),
+                timings=words or None,
+                timing_meta=tmeta,
+                match=ledger.match_timings(words, sc["text"]) if words else None,
+            ))
             # وقفة بعد الكلام: من الملف الأصلي (قبل قص الصمت)
-            if auto_edit:
-                src_raw = raw if (a.tts and not a.silent) else (
-                    Path(a.audio_dir).expanduser() / f"s{i:02d}.wav" if a.audio_dir else None)
-                if src_raw and Path(src_raw).exists():
-                    pauses.append(tail_pause(Path(src_raw)))
+            if auto_edit and raw_src:
+                pauses.append(entries[-1]["tail_pause_s"] or 0.0)
 
         gaps = [a.gap] * max(0, len(aud) - 1)
         if auto_edit and pauses:
@@ -1345,13 +1690,48 @@ def main():
             else:
                 print(f"   مدة مطلوبة {target:.2f}s <= التعليق {natural:.2f}s: "
                       f"مفيش قص ولا تسريع، الفيديو هيطلع {natural:.2f}s")
-        scene_dur = [aud[i] + holds[i] for i in range(len(aud))]
+        # المشاهد والفاصل بيتقطعوا فريمات كاملة: نكمّم قبل حساب الـtimeline
+        # عشان التوقيتات والكابشن يطابقوا الصورة بالظبط.
+        scene_dur = [quantize(aud[i] + holds[i]) for i in range(len(aud))]
+        holds = [scene_dur[i] - aud[i] for i in range(len(aud))]
+        gaps = [quantize(g) for g in gaps]
         starts = []
         t = 0.0
         for i, d in enumerate(scene_dur):
             starts.append(t)
             t += d + (gaps[i] if i < len(gaps) else 0)
         total_len = t
+        for i, h in enumerate(holds):
+            entries[i]["hold_s"] = round(h, 4)
+
+        # ===== دفتر المدد والبوابة: قبل الرندر =====
+        # أي فقد غير مفسّر > 0.25s بيوقف البناء هنا، فمفيش MP4 بيطلع من بناء ناقص.
+        led = ledger.finalize(ledger.new(out, mode), entries, gaps, target)
+        ledger.gate(led)
+        for line in ledger.summary_lines(led):
+            print(line)
+        ledger.write(led_path, led)
+        if not led["gate"]["ok"]:
+            led["status"] = "failed"
+            ledger.write(led_path, led)
+            print(f"وقفت البناء قبل الرندر — مفيش MP4 من البناء ده. الدفتر: {led_path}")
+            if out.exists():
+                print(f"   ملاحظة: {out.name} موجود من بناء قديم، ومسيبه زي ما هو.")
+            if a.keep:
+                print(f"ملفات الشغل: {work}")
+            sys.exit(1)
+        if no_timing:
+            msg = (f"مفيش توقيتات WordBoundary لـ{len(no_timing)} مشهد "
+                   f"({', '.join(f'{i:02d}' for i in no_timing)})")
+            if a.require_word_timing:
+                ledger.stop(led, f"{msg} — --require-word-timing")
+                ledger.write(led_path, led)
+                print(f"وقفت البناء: {msg} — --require-word-timing")
+                print(f"الدفتر اتحدث: {led_path} (status: stopped)")
+                if a.keep:
+                    print(f"ملفات الشغل: {work}")
+                sys.exit(1)
+            print(f"   تنبيه: {msg} — كابشن جمل، من غير كاريوكي")
 
         if srt_out:
             write_srt(srt_out, scenes, starts, scene_dur)
@@ -1405,15 +1785,19 @@ def main():
                 print("   تنبيه: عدد المهام أكبر من الأنوية، فالزيادة مش هتسرّع")
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
             segs = list(pool.map(one, range(1, len(scenes) + 1)))
-        gap_seg = work / "gap.mp4"
-        sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
-            f"color=c={theme['gap']}:s={W}x{H}:d={a.gap}", "-r", "25", "-c:v", "libx264",
-            "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", gap_seg])
+        gap_segs = {}
+        for frames in sorted({max(1, int(round(g * FPS))) for g in gaps}):
+            gp = work / f"gap_{frames}.mp4"
+            sh(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                f"color=c={theme['gap']}:s={W}x{H}", "-frames:v", str(frames), "-r", "25",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-pix_fmt", "yuv420p", gp])
+            gap_segs[frames] = gp
         timeline = []
         for i, seg in enumerate(segs):
             timeline.append(seg)
             if i < len(segs) - 1:
-                timeline.append(gap_seg)
+                timeline.append(gap_segs[max(1, int(round(gaps[i] * FPS)))])
         lst = work / "list.txt"
         lst.write_text("".join(f"file '{s}'\n" for s in timeline), encoding="utf-8")
         video = work / "video.mp4"
@@ -1443,40 +1827,17 @@ def main():
         sh(["ffmpeg", "-y", "-v", "error"] + ins + ["-filter_complex", graph,
             "-map", "[voice]", "-ar", "48000", "-ac", "1", voice])
 
-        ass = [
-            "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}",
-            "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
-            "[V4+ Styles]",
-            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
-            "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
-            "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-            (f"Style: Default,{theme.get('sub_font') or SUB_FAMILY},"
-             f"{int(theme['sub_size'])},{theme['sub_color']},&H00FFFFFF,&H00000000,"
-             f"&H80000000,0,0,0,0,100,100,0,0,1,{int(theme['sub_outline'])},0,2,"
-             f"80,80,{int(theme['sub_margin_v'])},1"),
-            (f"Style: Karaoke,{theme.get('sub_font') or SUB_FAMILY},"
-             f"{int(theme['sub_size'])},{ass_color(theme['accent'])},"
-             f"{theme['sub_color']},&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,"
-             f"{int(theme['sub_outline'])},0,2,80,80,{int(theme['sub_margin_v'])},1"),
-            "", "[Events]",
-            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
-        ]
+        karaoke_lines = {}
         for i, sc in enumerate(scenes):
-            # الترجمة تفضل لحد آخر المشهد (بما فيه الوقفة) عشان الشاشة ما تفضلش فاضية
-            line = None
             if karaoke_on and scene_words.get(i):
-                line = karaoke_line(
+                karaoke_lines[i] = karaoke_line(
                     [(a0 + starts[i], b0 + starts[i], w0)
                      for a0, b0, w0 in scene_words[i]],
                     starts[i], starts[i] + scene_dur[i],
                     theme["accent"], theme["sub_color"])
-            if line:
-                a0, b0, body = line
-                ass.append(f"Dialogue: 0,{ass_time(a0)},{ass_time(b0)},Karaoke,,0,0,0,,{body}")
-            else:
-                ass.append(f"Dialogue: 0,{ass_time(starts[i])},"
-                           f"{ass_time(starts[i] + scene_dur[i])},Default,,0,0,0,,{sc['text']}")
-        (work / "subs.ass").write_text("\n".join(ass), encoding="utf-8")
+        (work / "subs.ass").write_text(
+            build_ass(scenes, starts, scene_dur, theme, karaoke_lines),
+            encoding="utf-8")
 
         if SUB_FAMILY == "sans-serif":
             print("   تنبيه: مفيش خط عربي معروف على الجهاز، libass هيختار بديل. "
@@ -1538,7 +1899,20 @@ def main():
                 "-c:v", "libx264", "-preset", a.encode_preset, "-crf", "20",
                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
                 "-shortest", "-movflags", "+faststart", out], cwd=work)
-        print(f"خلص: {out}  ({out.stat().st_size / 1e6:.2f} MB, {dur(out):.1f}s)")
+        out_seconds = dur(out)
+        # فحص طول الناتج مقابل الـtimeline: آخر حارس بعد الرندر
+        ledger.record_output(led, out_seconds, out.stat().st_size)
+        ledger.write(led_path, led)
+        if not led["gate"]["ok"]:
+            out.unlink(missing_ok=True)
+            for line in ledger.summary_lines(led):
+                print(line)
+            print(f"الناتج اتشال: طول الفيديو مش مطابق للـtimeline. الدفتر: {led_path}")
+            if a.keep:
+                print(f"ملفات الشغل: {work}")
+            sys.exit(1)
+        print(f"خلص: {out}  ({out.stat().st_size / 1e6:.2f} MB, {out_seconds:.1f}s)")
+        print(f"الدفتر: {led_path}")
         if srt_out:
             print(f"الترجمة: {srt_out}  ({len(scenes)} سطر)")
         if a.keep:

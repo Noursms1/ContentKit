@@ -1,0 +1,38 @@
+{
+  "schema": "contentkit.caption_qc_matrix/1",
+  "frozen": true,
+  "written_at": "2027-01-02",
+  "note": "مصفوفة انحدار لحالة مفيش فيها كابشن ظاهر: الحالة تفشل بسببها والتشغيل يكمل لباقي الحالات بدل ما يقع.",
+  "format": "9:16",
+  "max_rows": 1,
+  "min_token_score": 0.55,
+  "direction_margin": 0.05,
+  "platform": {
+    "name": "tiktok_in_feed_9x16",
+    "source": "https://kraftoai.com/tools/tiktok-safe-zone",
+    "top_px": 240,
+    "bottom_px": 660,
+    "side_px": 120
+  },
+  "themes": [
+    {"id": "default", "theme": "night", "enforce_platform": false}
+  ],
+  "cases": [
+    {
+      "id": "blank_caption",
+      "title": "سطر مفيهوش كابشن ظاهر",
+      "text": "   ",
+      "tokens": ["سطر"],
+      "direction": "rtl",
+      "visual_order": ["سطر"]
+    },
+    {
+      "id": "ar_pure",
+      "title": "عربي خالص (لازم يتقاس بعد الحالة الفاشلة)",
+      "text": "الأسطى سيد بيفتح دكانه",
+      "tokens": ["الأسطى", "سيد", "بيفتح", "دكانه"],
+      "direction": "rtl",
+      "visual_order": ["دكانه", "بيفتح", "سيد", "الأسطى"]
+    }
+  ]
+}
