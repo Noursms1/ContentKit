@@ -280,6 +280,7 @@ def measure_case(mk, case, theme, matrix, work):
             "x": (full[0] + fx + rw / 2.0) * DOWNSCALE,
             "y": (full[1] + fy + rh / 2.0) * DOWNSCALE,
             "w": rw * DOWNSCALE,
+            "h": rh * DOWNSCALE,
             "dir": direction,
         }
         if direction in ("ltr", "digits"):
@@ -294,10 +295,27 @@ def measure_case(mk, case, theme, matrix, work):
         tokens.append(entry)
 
     matched = [t for t in tokens if "error" not in t]
-    order = [t["token"] for t in sorted(matched, key=lambda t: t["x"])]
+    # السطور: تجميع بمركز y مع تسامح نص ارتفاع الكلمة. السطر الملتف مسموح
+    # لحالة مسماة بس (expected_lines)، والترتيب بيتقاس جوه كل سطر وبعدين
+    # السطور من فوق لتحت — مش ترتيب x عام يقدر يخلط سطرين.
+    # تسامح السطر = نص حجم خط الكابشن: كلمات السطر الواحد بتختلف مراكزها
+    # بحسب نزلاتها وعلوّها، والسطرين بينهم أكتر من كده بكتير.
+    row_tol = max(12.0, 0.5 * float(theme["sub_size"]))
+    rows = []
+    for t in sorted(matched, key=lambda t: t["y"]):
+        tol = row_tol
+        if rows and abs(t["y"] - rows[-1][0]) <= tol:
+            rows[-1][1].append(t)
+        else:
+            rows.append((t["y"], [t]))
+    order = []
+    for _y, row in rows:
+        order += [t["token"] for t in sorted(row, key=lambda t: t["x"])]
     expected = case["visual_order"]
     min_score = float(matrix.get("min_token_score", 0.55))
-    rows = sorted({int(t["y"] // 60) for t in matched})
+    # أقصى عدد سطور مسموح للحالة: الافتراضي سطر واحد، وحالة مسماة تقدر
+    # تسمح بسطرين. سطر واحد مش عيب أبدًا، والتجاوز فوق المسموح فشل.
+    want_rows = int(case.get("max_lines") or matrix.get("max_rows", 1))
     reasons = []
     verdict = "pass"
     if len(matched) != len(case["tokens"]):
@@ -310,9 +328,17 @@ def measure_case(mk, case, theme, matrix, work):
     if any(t.get("dir_ok") is False for t in matched):
         verdict = "fail"
         reasons.append("اتجاه حروف كلمة (لاتيني/أرقام) مقلوب")
-    if len(rows) > int(matrix.get("max_rows", 1)):
+    if len(rows) > want_rows:
         verdict = "fail"
-        reasons.append(f"الكابشن نزل على {len(rows)} سطر والمتوقع سطر واحد")
+        reasons.append(f"الكابشن نزل على {len(rows)} سطر والمسموح {want_rows}")
+    # تداخل: كلمتين في نفس السطر صناديقهم فوق بعض
+    for _y, row in rows:
+        visual = sorted(row, key=lambda t: t["x"])
+        for a, b in zip(visual, visual[1:]):
+            overlap = (a["x"] + a.get("w", 0) / 2.0) - (b["x"] - b.get("w", 0) / 2.0)
+            if overlap > 2.0:
+                verdict = "fail"
+                reasons.append(f"تداخل {overlap:.0f}px بين {a['token']} و{b['token']}")
     order_ok = order == expected
     reversed_ok = order == list(reversed(expected))
     if not order_ok:
@@ -331,6 +357,10 @@ def measure_case(mk, case, theme, matrix, work):
         "text": case["text"],
         "expected_order": expected,
         "measured_order": order,
+        "lines_measured": len(rows),
+        "max_lines": want_rows,
+        "lines": [[t["token"] for t in sorted(r, key=lambda t: t["x"])]
+                  for _y, r in rows],
         "order_ok": order_ok,
         "order_reversed": (not order_ok) and reversed_ok,
         "tokens": tokens,
